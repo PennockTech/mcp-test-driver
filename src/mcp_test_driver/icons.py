@@ -248,18 +248,34 @@ def _check_data(log: DiagnosticLog, ref: IconRef, src: str, declared: str | None
     if not got.base64:
         log.violation("icon-data-not-base64", f"{label} data: URI is not base64-encoded", sref,
                       level=Level.WARNING)
-    actual = sniff(got.data) or (SVG if looks_like_svg(got.data) else None)
-    claims = {c.split(";")[0].strip() for c in (declared, got.media_type) if c}
+    _check_bytes(log, ref, got.data, (declared, got.media_type), sizes)
+
+
+def check_fetched(log: DiagnosticLog, ref: IconRef, data: bytes) -> None:
+    """Compare a fetched icon's bytes with its declared mimeType and sizes."""
+    icon = ref.icon if isinstance(ref.icon, dict) else {}
+    declared = icon.get("mimeType")
+    sizes = icon.get("sizes")
+    ok_sizes = isinstance(sizes, list) and all(isinstance(x, str) for x in sizes)
+    _check_bytes(log, ref, data, (declared.lower() if isinstance(declared, str) else None,),
+                 sizes if ok_sizes else None)
+
+
+def _check_bytes(log: DiagnosticLog, ref: IconRef, data: bytes, said: tuple[str | None, ...],
+                 sizes: list[str] | None) -> None:
+    label, sref = ref.label, ref.spec_ref
+    actual = sniff(data) or (SVG if looks_like_svg(data) else None)
+    claims = {c.split(";")[0].strip() for c in said if c}
     if actual is None:
         log.violation("icon-unrecognised", f"{label} data is not PNG, JPEG, GIF, WebP or SVG", sref,
                       level=Level.WARNING)
     elif claims - {actual}:
-        said = " and ".join(sorted(sanitize(c) for c in claims))
-        log.violation("icon-type-mismatch", f"{label} is declared {said} but its bytes are {actual}", sref,
+        shown = " and ".join(sorted(sanitize(c) for c in claims))
+        log.violation("icon-type-mismatch", f"{label} is declared {shown} but its bytes are {actual}", sref,
                       level=Level.WARNING)
     if actual == SVG:
         log.note("icon-svg", f"{label} is SVG, which can carry script; it is never rendered here", sref)
-    dims = dimensions(got.data)
+    dims = dimensions(data)
     if dims and sizes and "any" not in sizes and f"{dims[0]}x{dims[1]}" not in sizes:
         log.violation("icon-size-mismatch",
                       f"{label} is {dims[0]}x{dims[1]} pixels but declares sizes {', '.join(sizes)}", sref,

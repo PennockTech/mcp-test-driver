@@ -112,7 +112,7 @@ return unsolicited task handles.
 | OpenTelemetry `traceparent` / `tracestate` / `baggage` in `_meta` (SEP-414) | — | — | — | — | **new** | ✓ `--otel`, `/otel`; `/meta` |
 | `CacheableResult` (`ttlMs`, `cacheScope`) on list and read results | — | — | — | — | **new** (required) | ✓ shown and checked |
 | `Implementation.title` | — | — | **new** | ✓ | ✓ | ✓ shown |
-| `Implementation.icons`, `description`, `websiteUrl` | — | — | — | **new** | ✓ | ✓ shown |
+| `Implementation.icons`, `description`, `websiteUrl` | — | — | — | **new** | ✓ | ✓ shown; icons linted, `/icon save` |
 | `instructions` | ✓ | ✓ | ✓ | ✓ | in `DiscoverResult` | ✓ start-up report |
 | `capabilities.extensions` | — | — | — | — | **new** | ✓ shown; `--extension`, `/extension` |
 | `progressToken`; progress `message` | token | + `message` | ✓ | ✓ | ✓ | ✓ `/progress`, `--progress` |
@@ -157,7 +157,7 @@ return unsolicited task handles.
 | `_meta` on Tool, Resource, Prompt and content | — | — | **new** | ✓ | ✓ | ✓ shown |
 | Tool name format (1–128 characters, `[A-Za-z0-9_.-]`, SEP-986) | — | — | — | **new** (SHOULD) | ✓ | ✓ checked; real names kept |
 | Input validation errors returned as tool errors (`isError`, SEP-1303) | — | — | — | **new** | ✓ | ✓ shown |
-| Tool / Resource / Prompt `icons` | — | — | — | **new** | ✓ | ✓ counted |
+| Tool / Resource / Prompt `icons` | — | — | — | **new** | ✓ | ✓ linted (type and size against the bytes, origin, scheme); `/icon save` |
 | Tool `execution.taskSupport` | — | — | — | **new** | ✗ (extension) | ✓ `/describe`; `/task` calls |
 | Default JSON Schema dialect 2020-12 (SEP-1613) | — | — | — | **new** | ✓ | n/a |
 | `x-mcp-header` tool params mapped to HTTP headers (SEP-2243) | — | — | — | — | **new** | ✓ sent; invalid annotations flagged (tool kept) |

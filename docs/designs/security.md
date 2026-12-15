@@ -18,7 +18,9 @@ Assume the server is hostile.  Tests for these defences are in
 | Header injection through a session ID or other value | CR, LF and NUL rejected in every header; session ID restricted to visible ASCII | `transport/base.py`, `transport/http.py` |
 | Response confusion with mismatched IDs | A response is matched by ID; strays are reported and never handed to a caller; IDs are never reused | `protocol.py` |
 | Stealing OAuth credentials (wrong audience, issuer mix-up, CSRF) | See below | `oauth.py` |
-| Running code or opening pages on the user's machine | URLs are never opened and HTML is never rendered | `interactive.py`, `commands/ext.py` |
+| Running code or opening pages on the user's machine | URLs are never opened; HTML and images are never rendered | `interactive.py`, `commands/ext.py`, `commands/web.py` |
+| Fetching an icon from somewhere else | `/icon save` fetches only from the origin that named the icon; stdio servers only `data:` icons | `icons.py` |
+| Clobbering a file, or writing through a symlink | Saved files are created with `O_EXCL` and `O_NOFOLLOW` | `provenance.py` |
 
 ## Displaying server text
 
@@ -92,7 +94,11 @@ Assume the server is hostile.  Tests for these defences are in
 - `/send`, `/notify` and `/raw` send whatever the user types, invalid
   JSON-RPC included.  Only the user can trigger them; nothing a server
   sends becomes a raw send.
-- `/app save` writes server HTML to a file the user names, with a
-  reminder to open it in a sandboxed browser profile.
+- `/app save` and `/icon save` write server content to a new file the
+  user names, labelled with where it came from (and quarantined on
+  macOS) when the filesystem allows
+  ([decision 0017](../decisions/0017-icons-saved-never-rendered.md)).
+  Only a cleaned URL of server origin reaches those attributes.  SVG and
+  HTML can carry script: open them sandboxed.
 - Roots are a hint to the server, not an access grant.  Root paths are
   canonicalised and added roots must be under the base path.

@@ -112,8 +112,18 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
   task handle is followed the same way.  Ctrl-C detaches; `/tasks`
   lists, gets, waits for, updates and cancels.
 - **MCP Apps**: `/app` lists tools with a UI resource; `/app save`
-  writes the HTML to a file.  It is never rendered in the terminal; open
-  it in a sandboxed browser profile.
+  writes the HTML to a new file (never over an existing one).  It is
+  never rendered in the terminal; open it in a sandboxed browser profile.
+- **Icons**: icons in `serverInfo`, on tools, resources and prompts, and
+  in a Server Card are checked against the schema and, for `data:`
+  icons, against their own bytes.  `/icon` lists them and
+  `/icon save <n> <file>` writes one to a new file; an `http(s)` icon is
+  fetched only from the origin that named it.  Icons are never shown in
+  the terminal.
+- **Saved files** carry the usual "downloaded from" attributes where the
+  filesystem keeps them (`user.xdg.origin.url` and friends on Linux,
+  Where From and quarantine on macOS), so file managers show where they
+  came from.
 - **Skills**: `/skills` lists them; `/skills read` reads a file and
   checks it against the digest from the listing.
 - **Structured output**: a tool with an `outputSchema` that returns no

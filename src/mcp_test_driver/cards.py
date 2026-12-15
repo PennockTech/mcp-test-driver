@@ -254,8 +254,10 @@ def _check_remote(log: DiagnosticLog, what: str, remote: Any, card_url: str | No
                           level=Level.WARNING)
 
 
-def check_card(log: DiagnosticLog, card: Any, *, what: str = "server card", card_url: str | None) -> None:
-    """Check a card against the schema and the discovery rules.  card_url is None for an inline card."""
+def check_card(log: DiagnosticLog, card: Any, *, what: str = "server card", card_url: str | None,
+               referrer: str | None = None) -> None:
+    """Check a card against the schema and the discovery rules.  card_url is None for an inline card;
+    referrer is then the catalog it was inlined in, whose origin its icons must share."""
     if not isinstance(card, dict):
         log.violation("server-card-not-object", f"{what} is not a JSON object", SCHEMA_REF)
         return
@@ -296,7 +298,7 @@ def check_card(log: DiagnosticLog, card: Any, *, what: str = "server card", card
     if "icons" in card:
         if not isinstance(card["icons"], list):
             log.violation("icon-not-list", f"{what} icons is not a list", SCHEMA_REF)
-        icons.check_all(log, icons.refs_in(what, card["icons"], card_url, SCHEMA_REF))
+        icons.check_all(log, icons.refs_in(what, card["icons"], card_url or referrer, SCHEMA_REF))
     remotes = card.get("remotes")
     if "remotes" in card:
         if not isinstance(remotes, list):
@@ -498,6 +500,7 @@ class CardReport:
     lines: list[str] = field(default_factory=list)
     card: dict[str, Any] | None = None  # the card that describes the endpoint
     card_url: str | None = None  # where it came from; None when inlined in a catalog
+    referrer: str | None = None  # the document it came from: card_url, or the catalog's URL
     found: bool = False  # a card or a catalog was fetched
 
 
@@ -526,7 +529,7 @@ def report(log: DiagnosticLog, fetcher: JsonFetcher, mcp_url: str, live: Live | 
     card_url = card_url_for(mcp_url)
     data = _fetch_card(log, fetcher, card_url, rep, "server card")
     if isinstance(data, dict):
-        rep.card, rep.card_url = data, card_url
+        rep.card, rep.card_url, rep.referrer = data, card_url, card_url
 
     catalog_url = catalog_url_for(mcp_url)
     got = fetcher.get(catalog_url, {"Accept": _accept(CATALOG_MEDIA_TYPE)})
@@ -540,7 +543,7 @@ def report(log: DiagnosticLog, fetcher: JsonFetcher, mcp_url: str, live: Live | 
             label = f"catalog card {_shown(entry.identifier)!r}"
             if entry.url is None:
                 rep.lines.append(f"{bold(label)}: inline")
-                check_card(log, entry.data, what=label, card_url=None)
+                check_card(log, entry.data, what=label, card_url=None, referrer=catalog_url)
                 data = entry.data
             elif entry.url == card_url:
                 rep.lines.append(f"{bold(label)}: {sanitize(entry.url)} (the server card above)")
@@ -555,7 +558,7 @@ def report(log: DiagnosticLog, fetcher: JsonFetcher, mcp_url: str, live: Live | 
                 fetched += 1
                 data = _fetch_card(log, fetcher, entry.url, rep, label)
             if rep.card is None and isinstance(data, dict) and matching_remote(data, mcp_url) is not None:
-                rep.card, rep.card_url = data, entry.url
+                rep.card, rep.card_url, rep.referrer = data, entry.url, entry.url or catalog_url
 
     if rep.card is not None:
         rep.lines.append(bold("Connecting, according to the card:"))

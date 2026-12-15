@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
-from . import versions
+from . import icons, versions
 from .diagnostics import DiagnosticLog, Level
 from .sanitize import sanitize_any
 from .transport.params import analyse as analyse_header_params
@@ -176,6 +176,7 @@ def check_session(session: McpSession, lists: dict[str, list[dict[str, Any]]]) -
     check_named_items(log, spec, "resource", lists.get("resources", []))
     check_named_items(log, spec, "resource template", lists.get("templates", []))
     check_named_items(log, spec, "prompt", lists.get("prompts", []))
+    icons.check_all(log, icons.collect(session, lists))
     sid = session.transport.session_id
     if sid and not spec.has(Feature.SESSIONS):
         log.violation(

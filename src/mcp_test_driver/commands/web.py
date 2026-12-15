@@ -4,15 +4,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..color import bold, dim, red
+from ..color import bold, dim, red, yellow
 from ..diagnostics import print_findings
-from ..sanitize import sanitize
+from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
 from . import command
 
 if TYPE_CHECKING:
+    from ..icons import IconRef
     from ..repl import Repl
 
 
@@ -120,4 +122,95 @@ def cmd_server_card(repl: Repl, rest: str) -> None:
     repl.server_card = rep
     for line in rep.lines:
         print(line)
+    print_findings(repl.session.findings.take_unshown())
+
+
+def _icon_refs(repl: Repl) -> list[IconRef]:
+    from .. import icons
+    from ..cards import SCHEMA_REF
+
+    refs = icons.collect(repl.session, repl.cache.lists)
+    rep = repl.server_card
+    if rep is not None and rep.card is not None:
+        refs += icons.refs_in("server card", rep.card.get("icons"), rep.referrer, SCHEMA_REF)
+    return refs
+
+
+def _icon_line(n: int, ref: IconRef) -> str:
+    from .. import icons
+
+    icon = ref.icon if isinstance(ref.icon, dict) else {}
+    declared = " ".join(sanitize_any(icon[k]) for k in ("mimeType", "theme") if isinstance(icon.get(k), str))
+    sizes = icon.get("sizes")
+    if isinstance(sizes, list):
+        declared += " " + ",".join(sanitize_any(s) for s in sizes)
+    src = ref.src or ""
+    if src[:5].lower() == "data:":
+        got = icons.parse_data_uri(src)
+        where = (f"data: ({sanitize(got)})" if isinstance(got, str)
+                 else f"data: {len(got.data)} bytes" + _bytes_are(got.data))
+    else:
+        where = sanitize(src[:100]) + ("…" if len(src) > 100 else "")
+    return f"  {n:>2}  {bold(ref.label)}  {dim(declared.strip())}\n      {where}"
+
+
+def _bytes_are(data: bytes) -> str:
+    from .. import icons
+
+    kind = icons.sniff(data) or (icons.SVG if icons.looks_like_svg(data) else None)
+    if kind is None:
+        return ", not a recognised image"
+    dims = icons.dimensions(data)
+    return f", {kind}" + (f" {dims[0]}x{dims[1]}" if dims else "")
+
+
+@command("/icon", group="Diagnostics",
+         summary="List the server's icons, or save one to a file (icons are never displayed)",
+         usage="/icon                    list icons from serverInfo, tools, resources, prompts and\n"
+               "                         the last /server-card\n"
+               "/icon save <n> <file>    write icon n to a new file; http(s) icons are fetched\n"
+               "                         only from the origin that named them",
+         words=("save",))
+def cmd_icon(repl: Repl, rest: str) -> None:
+    from .. import icons
+    from ..provenance import Provenance, save_new_file
+
+    words = rest.split()
+    refs = _icon_refs(repl)
+    if not words:
+        if not refs:
+            print(dim("No icons declared.  A Server Card's icons are listed after /server-card."))
+        for n, ref in enumerate(refs, 1):
+            print(_icon_line(n, ref))
+        return
+    if words[0] != "save" or len(words) != 3 or not words[1].isdigit():
+        print(red("Usage: /icon save <n> <file>"))
+        return
+    n, path = int(words[1]), Path(words[2])
+    if not 1 <= n <= len(refs):
+        print(red(f"No icon {n}; /icon lists {len(refs)}."))
+        return
+    ref = refs[n - 1]
+    got = icons.load(ref, repl.fetcher())
+    if isinstance(got, str):
+        print(red(got))
+        return
+    if got.origin_url is not None:
+        icons.check_fetched(repl.session.findings, ref, got.data)
+    prov = Provenance(referrer_url=ref.referrer, origin_url=got.origin_url, mime_type=got.kind,
+                      web=got.origin_url is not None)
+    try:
+        save_new_file(path, got.data, prov)
+    except FileExistsError:
+        print(red(f"{path} already exists; choose a new file name."))
+        return
+    except OSError as e:
+        print(red(f"Cannot write {path}: {sanitize(e.strerror or str(e))}"))
+        return
+    print(dim(f"Wrote {len(got.data)} bytes{_bytes_are(got.data)} to {path}."))
+    exts = icons.RASTER_EXTENSIONS.get(got.kind or "")
+    if exts and path.suffix.lower() not in exts:
+        print(yellow(f"  The data is {got.kind}; {path.name} does not end in {' or '.join(exts)}."))
+    if got.kind == icons.SVG:
+        print(yellow("  SVG can carry script: open it only with a viewer that does not run it."))
     print_findings(repl.session.findings.take_unshown())

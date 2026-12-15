@@ -13,6 +13,7 @@ from ..color import bold, dim, red, yellow
 from ..diagnostics import Level, print_findings
 from ..messages import as_obj
 from ..parse import parse_args
+from ..provenance import Provenance, save_new_file
 from ..render import render_result
 from ..sanitize import safe_json, sanitize, sanitize_any
 from ..tasks import TASKS_EXTENSION, print_task
@@ -154,7 +155,7 @@ def _app_uri(tool: dict[str, Any]) -> str | None:
     group="Resources",
     summary="MCP Apps: list tools with UI resources, or save one to a file",
     usage="/app                   list tools with ui:// resources\n"
-          "/app save <tool|uri> <file>   write the HTML to a file (it is untrusted)",
+          "/app save <tool|uri> <file>   write the HTML to a new file (it is untrusted)",
     words=("save",),
 )
 def cmd_app(repl: Repl, rest: str) -> None:
@@ -189,8 +190,17 @@ def cmd_app(repl: Repl, rest: str) -> None:
     if not str(html.get("mimeType", "")).startswith(APP_MIME):
         repl.session.findings.violation("app-mime", f"{sanitize(uri)} is not {APP_MIME}", "SEP-1865",
                                         level=Level.WARNING)
-    path.write_text(html["text"])
-    print(dim(f"Wrote {len(html['text'])} characters to {path}.  It is server-supplied HTML: "
+    body = html["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
+    prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
+    try:
+        save_new_file(path, body, prov)
+    except FileExistsError:
+        print(red(f"{path} already exists; choose a new file name."))
+        return
+    except OSError as e:
+        print(red(f"Cannot write {path}: {sanitize(e.strerror or str(e))}"))
+        return
+    print(dim(f"Wrote {len(body)} bytes of UTF-8 to {path}.  It is server-supplied HTML: "
               "open it in a sandboxed browser profile."))
     ui = as_obj(html.get("_meta")).get("ui")
     if ui:

@@ -92,7 +92,7 @@ def print_report(
     if info.get("websiteUrl"):
         print(f"  {dim(sanitize_any(info['websiteUrl']))}")
     if isinstance(info.get("icons"), list) and info["icons"]:
-        print(dim(f"  {len(info['icons'])} icon(s)"))
+        print(dim(f"  {len(info['icons'])} icon(s); /icon lists them"))
     if state.instructions:
         lines = sanitize(state.instructions).splitlines()
         print(bold("Instructions"))

@@ -114,6 +114,9 @@ class TestApps:
         out = tmp_path / "chart.html"
         r.handle_line(f"/app save chart {out}")
         assert out.read_text() == "<html>hi</html>"
+        out.write_text("mine")
+        r.handle_line(f"/app save chart {out}")
+        assert "already exists" in capsys.readouterr().out and out.read_text() == "mine"
         r.handle_line(f"/app save ui://demo/bad {tmp_path / 'b.html'}")
         assert any(f.code == "app-mime" for f in r.session.findings)
 

@@ -26,8 +26,11 @@ src/mcp_test_driver/
   report.py      the connection report (start-up, /info)
   render.py      rendering results and content blocks, sanitized
   sanitize.py    sanitize() / safe_json() for all server-supplied text
-  fetch.py       narrow JSON fetcher for server-supplied URLs
-  net.py         proxy selection and TLS trust; the only builder of HTTP clients
+  fetch.py       narrow fetcher for server-supplied URLs (JSON documents, icon bytes)
+  net.py         proxy selection, TLS trust, DNS pinning; the only builder of HTTP clients
+  cards.py       Server Cards and AI Catalogs: checks and the /server-card, --server-card report
+  icons.py       icon lint (type and size from the bytes, origin) and same-origin loading
+  provenance.py  writing new files with provenance attributes (xdg, macOS quarantine)
   auth_diag.py   OAuth discovery (PRM, AS metadata) and its checks
   oauth.py       OAuth client: PKCE, CIMD/DCR, refresh, step-up, token cache
   parse.py       key=value argument parsing for the REPL

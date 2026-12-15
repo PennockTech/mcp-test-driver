@@ -36,6 +36,7 @@ new decision supersedes one.
 | [0014](decisions/0014-exclude-newer.md) | `exclude-newer = "3 days"` stays a relative duration. |
 | [0015](decisions/0015-human-in-the-loop.md) | No LLM is wired in; client capabilities are opt-in and answered by the person at the terminal. |
 | [0016](decisions/0016-era-names.md) | Eras are `handshake` and `stateless`, the transport is HTTP+SSE: names say how a thing works, never how old it is. |
+| [0017](decisions/0017-icons-saved-never-rendered.md) | Icons are linted and saved (same origin only), never rendered; saved files are new files with silent, cleaned provenance attributes. |
 | [0018](decisions/0018-dns-pinning.md) | Each hostname is resolved once per session and pinned to the first address that connects; only `/reconnect resolve` re-resolves. |
 
 Record a new decision when a change sets a rule that later work must
