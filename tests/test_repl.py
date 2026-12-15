@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mcp_test_driver.net import NetConfig
 from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.repl import Repl
 from mcp_test_driver.transport import StdioTransport
@@ -222,6 +223,15 @@ class TestCommands:
         r.handle_line("/reconnect")
         assert r.session.transport.pid != pid  # type: ignore[attr-defined]
         assert r.session.state.initialized
+
+    def test_reconnect_resolve_forgets_pins(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl()
+        r.net = NetConfig.from_env({})
+        r.net.pins.pin("mcp.example.test", "192.0.2.1")
+        r.handle_line("/reconnect resolve")
+        assert not r.net.pins.items() and "Forgot pinned DNS answers" in capsys.readouterr().out
+        r.handle_line("/reconnect sideways")
+        assert "Unknown /reconnect option" in capsys.readouterr().out
 
 
 class TestCmdHelp:

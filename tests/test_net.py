@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import pytest
 
 from mcp_test_driver.fetch import JsonFetcher
 from mcp_test_driver.negotiate import ConnectOptions, connect
-from mcp_test_driver.net import NetConfig, redact_url
+from mcp_test_driver.net import DnsPins, HttpClient, NetConfig, redact_url
 from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.transport import HttpTransport, TransportError
 from tests.conftest import PROXIED_HOST, SAMPLE_TOOLS, CertFiles
@@ -238,6 +239,91 @@ class TestThroughProxy:
         s = _connect(srv.url, NetConfig.from_env({}, ca_bundle=str(test_certs.ca)))
         assert s.state.initialized
         s.transport.close()
+
+
+class _Dns:
+    """A resolver that answers from a list of replies, one per lookup."""
+
+    def __init__(self, *answers: list[str]) -> None:
+        self.answers = list(answers)
+        self.lookups: list[str] = []
+
+    def __call__(self, host: str, port: int) -> list[str]:
+        self.lookups.append(host)
+        return self.answers[min(len(self.lookups), len(self.answers)) - 1]
+
+
+def _pinned_net(dns: _Dns, **kw: Any) -> NetConfig:
+    return dataclasses.replace(NetConfig.from_env({}, **kw), pins=DnsPins(dns))
+
+
+class TestDnsPinning:
+    """Decision 0018: one DNS answer per hostname per session."""
+
+    def test_tls_keeps_the_hostname(self, fake_http, test_certs: CertFiles) -> None:  # noqa: ANN001
+        # The certificate names PROXIED_HOST; the connection goes to 127.0.0.1.
+        srv = fake_http({"tools": SAMPLE_TOOLS, "host": PROXIED_HOST, "tls": _tls(test_certs)})
+        dns = _Dns(["127.0.0.1"])
+        net = _pinned_net(dns, ca_bundle=str(test_certs.ca))
+        s = _connect(srv.url, net)
+        assert s.state.initialized
+        s.list_tools()
+        s.transport.close()
+        assert net.pins.pinned(PROXIED_HOST) == "127.0.0.1"
+        assert dns.lookups == [PROXIED_HOST]
+        port = srv.httpd.server_address[1]
+        assert {h["Host"] for (_, _, h, _) in srv.requests} == {f"{PROXIED_HOST}:{port}"}
+        assert f"DNS: {PROXIED_HOST} pinned to 127.0.0.1" in net.describe(srv.url)
+
+    def test_certificate_still_checked_against_the_name(self, fake_http, test_certs: CertFiles) -> None:  # noqa: ANN001
+        srv = fake_http({"documents": {"/d": {"ok": 1}}, "host": "other.example.test", "tls": _tls(test_certs)})
+        net = _pinned_net(_Dns(["127.0.0.1"]), ca_bundle=str(test_certs.ca))
+        got = JsonFetcher(net=net).get(f"{srv.origin}/d")
+        assert got.error and "other.example.test" in got.error
+        assert net.pins.pinned("other.example.test") is None
+
+    def test_a_changed_answer_is_ignored(self, fake_http) -> None:  # noqa: ANN001
+        # Nothing listens on 127.0.0.2, so following the new answer would fail.
+        srv = fake_http({"documents": {"/d": {"ok": 1}}, "host": "rebind.example.test"})
+        dns = _Dns(["127.0.0.1"], ["127.0.0.2"])
+        client = HttpClient(_pinned_net(dns))
+        for _ in range(3):
+            assert client.request("GET", f"{srv.origin}/d").status == 200
+        assert dns.lookups == ["rebind.example.test"]
+
+    def test_next_address_tried_and_pinned(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"documents": {"/d": {"ok": 1}}, "host": "two.example.test"})
+        # The fake listens on 127.0.0.1 only; port 1 of the first address refuses.
+        net = _pinned_net(_Dns(["::1", "127.0.0.1"]))
+        assert HttpClient(net).request("GET", f"{srv.origin}/d").status == 200
+        assert net.pins.pinned("two.example.test") == "127.0.0.1"
+
+    def test_forget_resolves_again(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"documents": {"/d": {"ok": 1}}, "host": "again.example.test"})
+        dns = _Dns(["127.0.0.1"])
+        net = _pinned_net(dns)
+        client = HttpClient(net)
+        client.request("GET", f"{srv.origin}/d")
+        net.pins.forget()
+        client.request("GET", f"{srv.origin}/d")
+        assert dns.lookups == ["again.example.test", "again.example.test"]
+
+    def test_ip_literals_and_proxied_targets_are_not_pinned(self, fake_http, fake_proxy) -> None:  # noqa: ANN001
+        dns = _Dns(["127.0.0.1"])
+        srv = fake_http({"documents": {"/d": {"ok": 1}}})
+        net = _pinned_net(dns)
+        assert HttpClient(net).request("GET", f"{srv.origin}/d").status == 200
+        proxied = fake_http({"documents": {"/d": {"ok": 1}}, "host": PROXIED_HOST})
+        proxy = fake_proxy()
+        pnet = dataclasses.replace(NetConfig.from_env({"HTTP_PROXY": proxy.url}), pins=DnsPins(dns))
+        assert HttpClient(pnet).request("GET", f"{proxied.origin}/d").status == 200
+        assert dns.lookups == [] and not pnet.pins.items()
+        assert "DNS: resolved by the proxy, not pinned" in pnet.describe(proxied.origin)
+
+    def test_shared_across_clients_and_replace(self) -> None:
+        net = NetConfig.from_env({})
+        assert dataclasses.replace(net, verify_tls=False).pins is net.pins
+        assert HttpClient(net).net.pins is HttpClient(net).net.pins
 
 
 def _env_without_proxies(**extra: str) -> dict[str, str]:

@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..color import dim
+from ..color import dim, red
+from ..sanitize import sanitize
 from . import Arg, command
 
 if TYPE_CHECKING:
@@ -45,10 +46,22 @@ def cmd_trace(repl: Repl, rest: str) -> None:
 
 
 @command("/reconnect", alias="/rc", group="Session",
-         summary="Reconnect and re-negotiate with the server")
+         summary="Reconnect and re-negotiate with the server",
+         usage=("/reconnect           reconnect to the same addresses\n"
+                "/reconnect resolve   look hostnames up in DNS again first (they are pinned per session)"),
+         words=("resolve",))
 def cmd_reconnect(repl: Repl, rest: str) -> None:
     from ..negotiate import reconnect
 
+    word = rest.strip()
+    if word not in ("", "resolve"):
+        print(red(f"Unknown /reconnect option {sanitize(word)!r}"))
+        return
+    if word == "resolve":
+        net = getattr(repl.session.transport, "net", None) or repl.net
+        if net is not None:
+            net.pins.forget()
+        print(dim("Forgot pinned DNS answers; hostnames are resolved again on the next connection."))
     reconnect(repl.session)
     repl.cache.fetch_advertised(repl.session)
     repl.refresh_readline()

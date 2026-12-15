@@ -14,6 +14,7 @@ Assume the server is hostile.  Tests for these defences are in
 | Hanging the client | Read timeout (`--timeout`, 120 s) that holds mid-line; 10 s connect timeout | `transport/stdio.py`, `transport/http.py` |
 | SSRF by redirect | Redirects are never followed; a 3xx is an error | `transport/http.py`, `fetch.py` |
 | SSRF or credential theft by naming another host | The HTTP+SSE `endpoint` must be same-origin; metadata fetches are GET-only, HTTPS except loopback, with no credentials | `transport/http_sse.py`, `fetch.py` |
+| DNS rebinding: a same-origin URL whose name now points elsewhere | Each hostname is pinned to the first address that connected, for the session; TLS and `Host` keep the name | `net.py` |
 | Header injection through a session ID or other value | CR, LF and NUL rejected in every header; session ID restricted to visible ASCII | `transport/base.py`, `transport/http.py` |
 | Response confusion with mismatched IDs | A response is matched by ID; strays are reported and never handed to a caller; IDs are never reused | `protocol.py` |
 | Stealing OAuth credentials (wrong audience, issuer mix-up, CSRF) | See below | `oauth.py` |
@@ -39,6 +40,9 @@ Assume the server is hostile.  Tests for these defences are in
 - TLS is verified unless `--insecure`.  `--ca-bundle` only adds CAs.
 - Every client is built by `net.HttpClient`, so proxy and trust settings
   cannot be bypassed; a test enforces it.
+- Direct connections are DNS-pinned per session
+  ([decision 0018](../decisions/0018-dns-pinning.md)); through a proxy,
+  the proxy resolves and nothing is pinned.
 - Loopback targets are never proxied, which keeps local servers and the
   OAuth redirect listener local.  Proxy credentials go only in
   `Proxy-Authorization` and are redacted wherever the proxy URL is shown.
