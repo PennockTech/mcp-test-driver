@@ -15,6 +15,31 @@ task next-version:show                          # what the next release would be
 VERSION_OVERRIDE=v0.3.0 task next-version:show  # or choose it
 ```
 
+## Before tagging
+
+Check the exact `main` you will release, after the last dependency or
+tool bump; a passing `pytest` is not enough:
+
+```sh
+uv sync --locked --all-extras --group dev
+uv run ruff check
+uv run ty check
+uv run tox              # every supported Python
+task conformance        # the official client scenarios; needs node and network
+```
+
+- Bumping dev tools changes what they check.  Ruff 0.17 widened its
+  default rules (we now name ours in `pyproject.toml`), and ty 1.0 became
+  stricter; neither showed up in `pytest`.  The release workflow runs
+  `tox` but not ruff or ty, so nothing later catches them.
+- CI runs the conformance suite only on pull requests that touch `src/`,
+  so changes pushed straight to `main` have not been through it.
+- After a `urllib3` bump, `tests/test_net.py::TestDnsPinning` is the
+  canary: pinning uses `connection_from_host` and urllib3's handling of
+  `assert_hostname` ([decision 0018](decisions/0018-dns-pinning.md)).
+
+## Tagging
+
 On an up-to-date, clean `main`:
 
 ```sh
