@@ -72,7 +72,7 @@ markers = [
 
 [tool.tox]
 requires = ["tox-uv>=1.25"]
-env_list = ["py312", "py313", "py314"]
+env_list = ["py312", "py313", "py314", "py315"]
 
 [tool.tox.env_run_base]
 deps = ["pytest"]
