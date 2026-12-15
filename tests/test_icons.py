@@ -196,9 +196,11 @@ class TestIconCommand:
         out = tmp_path / "icon.png"
         r.handle_line(f"/icon save 1 {out}")
         assert out.read_bytes() == png(48, 48)
-        r.handle_line(f"/icon save 2 {out}")
-        assert "already exists" in capsys.readouterr().out
+        r.handle_line(f"/icon save 4 {out}")
+        assert "use -f to replace it" in capsys.readouterr().out
         assert out.read_bytes() == png(48, 48)
+        r.handle_line(f"/icon save -f 4 {out}")
+        assert out.read_bytes() == gif(8, 8)
 
     def test_save_warns(self, stdio_repl, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
         r = stdio_repl(SCENARIO)
@@ -218,8 +220,9 @@ class TestIconCommand:
         r = stdio_repl(SCENARIO)
         r.handle_line("/icon save 99 x.png")
         r.handle_line("/icon frob")
+        r.handle_line("/icon save 1 -f x.png")
         out = capsys.readouterr().out
-        assert "No icon 99" in out and "Usage: /icon save" in out
+        assert "No icon 99" in out and out.count("Usage: /icon save [-f]") == 2
 
     def test_http_icon_saved_with_provenance(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         srv = fake_http({"tools": SAMPLE_TOOLS})

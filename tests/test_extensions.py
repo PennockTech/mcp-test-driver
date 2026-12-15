@@ -117,6 +117,13 @@ class TestApps:
         out.write_text("mine")
         r.handle_line(f"/app save chart {out}")
         assert "already exists" in capsys.readouterr().out and out.read_text() == "mine"
+        target = tmp_path / "target.html"
+        target.write_text("keep")
+        out.unlink()
+        out.symlink_to(target)
+        r.handle_line(f"/app save -f chart {out}")
+        assert not out.is_symlink() and out.read_text() == "<html>hi</html>"
+        assert target.read_text() == "keep"
         r.handle_line(f"/app save ui://demo/bad {tmp_path / 'b.html'}")
         assert any(f.code == "app-mime" for f in r.session.findings)
 

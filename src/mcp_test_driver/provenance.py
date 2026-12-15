@@ -4,7 +4,9 @@
 
 `save_new_file` never replaces or follows anything already at the path:
 the file is created with O_EXCL and O_NOFOLLOW, and removed again if
-writing fails.  Before it is closed, the file gets the extended
+writing fails.  `replace_file`, for an explicit overwrite, writes a new
+file the same way and renames it over the path, so it too never writes
+through a symlink.  Before it is closed, the file gets the extended
 attributes a desktop uses to say where a download came from (decision
 0017):
 
@@ -31,6 +33,7 @@ import ctypes
 import errno
 import os
 import plistlib
+import secrets
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,6 +106,24 @@ def save_new_file(path: Path, data: bytes, prov: Provenance) -> None:
         pass
     finally:
         os.close(fd)
+
+
+def replace_file(path: Path, data: bytes, prov: Provenance) -> None:
+    """Put a new file holding data at path, replacing whatever entry is there.
+
+    The data goes to a new temporary file beside path, which is then
+    renamed over it.  A rename replaces the directory entry: a symlink
+    at path is itself replaced and its target never touched, a failed
+    write leaves the old file whole, and a directory at path makes the
+    rename fail.  Raises OSError."""
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+    save_new_file(tmp, data, prov)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def set_attributes(fd: int, path: Path, prov: Provenance) -> None:

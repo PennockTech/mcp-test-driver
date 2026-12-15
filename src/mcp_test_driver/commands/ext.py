@@ -13,12 +13,13 @@ from ..color import bold, dim, red, yellow
 from ..diagnostics import Level, print_findings
 from ..messages import as_obj
 from ..parse import parse_args
-from ..provenance import Provenance, save_new_file
+from ..provenance import Provenance
 from ..render import render_result
 from ..sanitize import safe_json, sanitize, sanitize_any
 from ..tasks import TASKS_EXTENSION, print_task
 from ..versions import Feature
 from . import Arg, command
+from .saving import save_args, save_to_file
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -155,7 +156,8 @@ def _app_uri(tool: dict[str, Any]) -> str | None:
     group="Resources",
     summary="MCP Apps: list tools with UI resources, or save one to a file",
     usage="/app                   list tools with ui:// resources\n"
-          "/app save <tool|uri> <file>   write the HTML to a new file (it is untrusted)",
+          "/app save [-f] <tool|uri> <file>   write the HTML to a new file (it is untrusted);\n"
+          "                         -f replaces an existing file, never writing through a symlink",
     words=("save",),
 )
 def cmd_app(repl: Repl, rest: str) -> None:
@@ -175,10 +177,11 @@ def cmd_app(repl: Repl, rest: str) -> None:
         if not found:
             print(dim("No MCP App resources."))
         return
-    if words[0] != "save" or len(words) != 3:
-        print(red("Usage: /app save <tool|uri> <file>"))
+    force, args = save_args(words[1:])
+    if words[0] != "save" or len(args) != 2:
+        print(red("Usage: /app save [-f] <tool|uri> <file>"))
         return
-    target, path = words[1], Path(words[2])
+    target, path = args[0], Path(args[1])
     real = repl.cache.completion.real_tool_name(target)
     uri = next((u for t in tools if t.get("name") == real and (u := _app_uri(t))), target)
     result = repl.session.call("resources/read", {"uri": uri})
@@ -192,13 +195,7 @@ def cmd_app(repl: Repl, rest: str) -> None:
                                         level=Level.WARNING)
     body = html["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
     prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-    try:
-        save_new_file(path, body, prov)
-    except FileExistsError:
-        print(red(f"{path} already exists; choose a new file name."))
-        return
-    except OSError as e:
-        print(red(f"Cannot write {path}: {sanitize(e.strerror or str(e))}"))
+    if not save_to_file(path, body, prov, force=force):
         return
     print(dim(f"Wrote {len(body)} bytes of UTF-8 to {path}.  It is server-supplied HTML: "
               "open it in a sandboxed browser profile."))

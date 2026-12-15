@@ -20,7 +20,7 @@ Assume the server is hostile.  Tests for these defences are in
 | Stealing OAuth credentials (wrong audience, issuer mix-up, CSRF) | See below | `oauth.py` |
 | Running code or opening pages on the user's machine | URLs are never opened; HTML and images are never rendered | `interactive.py`, `commands/ext.py`, `commands/web.py` |
 | Fetching an icon from somewhere else | `/icon save` fetches only from the origin that named the icon; stdio servers only `data:` icons | `icons.py` |
-| Clobbering a file, or writing through a symlink | Saved files are created with `O_EXCL` and `O_NOFOLLOW` | `provenance.py` |
+| Clobbering a file, or writing through a symlink | Saved files are created with `O_EXCL` and `O_NOFOLLOW`; `-f` writes a new file and renames it over the old | `provenance.py` |
 
 ## Displaying server text
 
@@ -95,7 +95,7 @@ Assume the server is hostile.  Tests for these defences are in
   JSON-RPC included.  Only the user can trigger them; nothing a server
   sends becomes a raw send.
 - `/app save` and `/icon save` write server content to a new file the
-  user names, labelled with where it came from (and quarantined on
+  user names (or, with `-f`, replace one), labelled with where it came from (and quarantined on
   macOS) when the filesystem allows
   ([decision 0017](../decisions/0017-icons-saved-never-rendered.md)).
   Only a cleaned URL of server origin reaches those attributes.  SVG and

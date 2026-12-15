@@ -12,6 +12,7 @@ from ..diagnostics import print_findings
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
 from . import command
+from .saving import save_args, save_to_file
 
 if TYPE_CHECKING:
     from ..icons import IconRef
@@ -168,12 +169,13 @@ def _bytes_are(data: bytes) -> str:
          summary="List the server's icons, or save one to a file (icons are never displayed)",
          usage="/icon                    list icons from serverInfo, tools, resources, prompts and\n"
                "                         the last /server-card\n"
-               "/icon save <n> <file>    write icon n to a new file; http(s) icons are fetched\n"
-               "                         only from the origin that named them",
+               "/icon save [-f] <n> <file>   write icon n to a new file; http(s) icons are\n"
+               "                         fetched only from the origin that named them;\n"
+               "                         -f replaces an existing file, never writing through a symlink",
          words=("save",))
 def cmd_icon(repl: Repl, rest: str) -> None:
     from .. import icons
-    from ..provenance import Provenance, save_new_file
+    from ..provenance import Provenance
 
     words = rest.split()
     refs = _icon_refs(repl)
@@ -183,10 +185,11 @@ def cmd_icon(repl: Repl, rest: str) -> None:
         for n, ref in enumerate(refs, 1):
             print(_icon_line(n, ref))
         return
-    if words[0] != "save" or len(words) != 3 or not words[1].isdigit():
-        print(red("Usage: /icon save <n> <file>"))
+    force, args = save_args(words[1:])
+    if words[0] != "save" or len(args) != 2 or not args[0].isdigit():
+        print(red("Usage: /icon save [-f] <n> <file>"))
         return
-    n, path = int(words[1]), Path(words[2])
+    n, path = int(args[0]), Path(args[1])
     if not 1 <= n <= len(refs):
         print(red(f"No icon {n}; /icon lists {len(refs)}."))
         return
@@ -199,13 +202,7 @@ def cmd_icon(repl: Repl, rest: str) -> None:
         icons.check_fetched(repl.session.findings, ref, got.data)
     prov = Provenance(referrer_url=ref.referrer, origin_url=got.origin_url, mime_type=got.kind,
                       web=got.origin_url is not None)
-    try:
-        save_new_file(path, got.data, prov)
-    except FileExistsError:
-        print(red(f"{path} already exists; choose a new file name."))
-        return
-    except OSError as e:
-        print(red(f"Cannot write {path}: {sanitize(e.strerror or str(e))}"))
+    if not save_to_file(path, got.data, prov, force=force):
         return
     print(dim(f"Wrote {len(got.data)} bytes{_bytes_are(got.data)} to {path}."))
     exts = icons.RASTER_EXTENSIONS.get(got.kind or "")

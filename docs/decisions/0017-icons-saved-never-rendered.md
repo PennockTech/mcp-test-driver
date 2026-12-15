@@ -27,7 +27,11 @@ quarantines it, so the user's own tools can treat it with suspicion.
   pinning (decision 0018).  A stdio server has no origin, so only its
   `data:` icons can be saved.
 - Saved files are created new, never replacing or following anything
-  (`O_CREAT|O_EXCL|O_NOFOLLOW`), and removed if writing fails.
+  (`O_CREAT|O_EXCL|O_NOFOLLOW`), and removed if writing fails.  With
+  `-f` the user asks to replace what is there: the file is still
+  written new, beside the target, then renamed over it, so a symlink is
+  replaced rather than written through, and a failed write leaves the
+  old file whole.
 - Provenance attributes are always written where possible, and every
   failure to write them is silent; they are a convenience, not a
   control, and asking for them would be noise.

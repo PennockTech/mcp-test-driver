@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from mcp_test_driver import provenance
-from mcp_test_driver.provenance import Provenance, clean_url, save_new_file
+from mcp_test_driver.provenance import Provenance, clean_url, replace_file, save_new_file
 
 PROV = Provenance(referrer_url="https://user:pw@mcp.example.com/mcp?key=1#x",
                   origin_url="https://mcp.example.com/icons/a b.png?sig=abc", mime_type="image/png", web=True)
@@ -97,6 +97,64 @@ class TestSaveNewFile:
         assert path.read_bytes() == b"ok"
 
 
+class TestReplaceFile:
+    def _only(self, tmp_path: Path, *names: str) -> None:
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(names)  # no temporary file left
+
+    def test_replaces_a_file_with_a_new_one(self, tmp_path: Path) -> None:
+        path, link = tmp_path / "f.html", tmp_path / "hard"
+        path.write_bytes(b"old")
+        os.link(path, link)
+        replace_file(path, b"new", PROV)
+        assert path.read_bytes() == b"new"
+        assert link.read_bytes() == b"old"  # a new file, not the old one rewritten
+        self._only(tmp_path, "f.html", "hard")
+
+    def test_creates_when_absent(self, tmp_path: Path) -> None:
+        replace_file(tmp_path / "f.html", b"new", PROV)
+        assert (tmp_path / "f.html").read_bytes() == b"new"
+
+    def test_replaces_a_symlink_never_its_target(self, tmp_path: Path) -> None:
+        target, link = tmp_path / "target", tmp_path / "link"
+        target.write_bytes(b"keep")
+        link.symlink_to(target)
+        replace_file(link, b"new", PROV)
+        assert not link.is_symlink() and link.read_bytes() == b"new"
+        assert target.read_bytes() == b"keep"
+
+    def test_dangling_symlink_target_not_created(self, tmp_path: Path) -> None:
+        target, link = tmp_path / "target", tmp_path / "link"
+        link.symlink_to(target)
+        replace_file(link, b"new", PROV)
+        assert not target.exists() and link.read_bytes() == b"new"
+
+    def test_refuses_a_directory(self, tmp_path: Path) -> None:
+        (tmp_path / "d").mkdir()
+        with pytest.raises(OSError):
+            replace_file(tmp_path / "d", b"new", PROV)
+        assert (tmp_path / "d").is_dir()
+        self._only(tmp_path, "d")
+
+    def test_failed_write_keeps_the_old_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        def full(fd: int, data: bytes) -> int:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        path = tmp_path / "f.html"
+        path.write_bytes(b"old")
+        monkeypatch.setattr(provenance.os, "write", full)
+        with pytest.raises(OSError, match="No space"):
+            replace_file(path, b"new", PROV)
+        assert path.read_bytes() == b"old"
+        self._only(tmp_path, "f.html")
+
+    @pytest.mark.skipif(sys.platform == "darwin", reason="macOS has its own names")
+    def test_replacement_has_attributes(self, tmp_path: Path) -> None:
+        path = tmp_path / "f.png"
+        path.write_bytes(b"old")
+        replace_file(path, b"new", PROV)
+        assert _xattrs(path)["user.xdg.origin.url"] == "https://mcp.example.com/icons/a%20b.png"
+
+
 class TestFreedesktopAttributes:
     def test_names_and_values(self) -> None:
         attrs = provenance.xdg_attributes("https://o/x.png", "https://r/mcp", "image/png")
@@ -161,6 +219,12 @@ class TestOnMacos:
         assert plistlib.loads(raw) == ["https://mcp.example.com/icons/a%20b.png", "https://mcp.example.com/mcp"]
         # flags;hex time;agent;UUID
         assert self._xattr(path, "-p", "com.apple.quarantine").split(";")[2] == "mcp-test-driver"
+
+    def test_replacement_is_quarantined(self, tmp_path: Path) -> None:
+        path = tmp_path / "f.png"
+        path.write_bytes(b"old")
+        replace_file(path, b"new", PROV)
+        assert "com.apple.quarantine" in self._xattr(path).split()
 
     def test_stdio_save_is_quarantined_without_where_froms(self, tmp_path: Path) -> None:
         path = tmp_path / "app.html"
