@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
@@ -240,7 +240,7 @@ def _get_readline() -> ReadlineModule | None:
     try:
         # Beware: gnureadline installs a .so but no .py or .pyi, so `ty check` won't find it.
         # Thus we tell ty to not complain about something it's failing to handle, rather than being wrong.
-        import gnureadline  # ty: ignore[unresolved-import]
+        import gnureadline  # ty: ignore[import-not-found]
         return cast("ReadlineModule", gnureadline)
     except ImportError:
         pass
@@ -292,7 +292,7 @@ def readline_info() -> tuple[str, str]:
 
 
 @contextmanager
-def suspend_completion() -> Iterator[None]:
+def suspend_completion() -> Generator[None]:
     """Turn tab-completion off while the user answers a server's question."""
     rl = _get_readline()
     if rl is None:

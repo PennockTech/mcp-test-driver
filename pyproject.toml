@@ -59,6 +59,11 @@ module-root = "src"
 target-version = "py312"
 src = ["src"]
 
+[tool.ruff.lint]
+# Named rather than inherited: ruff 0.17 widened its default set, and the
+# rules we check should change only when we decide they do.
+select = ["E4", "E7", "E9", "F"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [

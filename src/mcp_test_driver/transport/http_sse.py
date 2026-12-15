@@ -20,7 +20,7 @@ from urllib.parse import urljoin
 from ..color import bold_err, eprint
 from ..fetch import same_origin
 from ..sanitize import sanitize
-from .base import ConnectionClosed, TransportError, WireProfile, trace_info
+from .base import ConnectionClosed, TransportError, TransportKind, WireProfile, trace_info
 from .http import HttpTransport, Stream
 from .sse import SseEvent
 
@@ -28,7 +28,7 @@ ENDPOINT_TIMEOUT = 10.0
 
 
 class HttpSseTransport(HttpTransport):
-    kind = "sse"
+    kind: TransportKind = "sse"
 
     def __init__(self, url: str, **kw: Any) -> None:
         super().__init__(url, **kw)

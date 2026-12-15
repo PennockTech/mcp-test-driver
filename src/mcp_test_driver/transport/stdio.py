@@ -24,6 +24,7 @@ from .base import (
     ConnectionClosed,
     ReceiveTimeout,
     TransportError,
+    TransportKind,
     WireProfile,
     trace_info,
     trace_recv,
@@ -56,7 +57,7 @@ class StdioTransport:
     timeout holds even if the server writes a partial line and stalls.
     """
 
-    kind = "stdio"
+    kind: TransportKind = "stdio"
 
     def __init__(self, command: list[str], *, timeout: float = DEFAULT_TIMEOUT) -> None:
         self._command = command

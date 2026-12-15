@@ -50,6 +50,7 @@ from .base import (
     ReceiveTimeout,
     SessionExpiredError,
     TransportError,
+    TransportKind,
     WireProfile,
     check_header,
     trace_info,
@@ -108,7 +109,7 @@ class Stream:
 
 
 class HttpTransport:
-    kind = "http"
+    kind: TransportKind = "http"
 
     def __init__(
         self,
