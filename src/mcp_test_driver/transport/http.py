@@ -135,9 +135,8 @@ class HttpTransport:
         self._q: queue.Queue[tuple[str, Any, Any]] = queue.Queue()
         self._streams: set[Stream] = set()
         self._get_stream: Stream | None = None
-        # A request stream that ended unanswered while another stream was open.
-        # Reader threads report their ends in any order, so remember it for when
-        # the last stream ends, rather than letting that order pick the error.
+        # A request stream that ended unanswered, cannot be resumed, and is
+        # reported once no open stream still owes a response (_owed).
         self._unanswered: str | None = None
         self.batches_received = 0
         self.resumptions = 0
@@ -418,10 +417,22 @@ class HttpTransport:
                 return
             if error is not None:
                 raise ConnectionClosed(f"Response stream for {s.origin} broke: {error}") from None
-            if not self._streams:
-                self._unanswered = None
-                raise NoPendingMessages(f"Server closed the {s.origin} stream without answering")
             self._unanswered = s.origin
+
+    def _owed(self) -> bool:
+        """Whether an open POST stream has yet to carry its response.
+
+        A response comes only on its request's stream or a resumption of
+        it, never on the GET stream; so once no open stream owes one, a
+        dead request stream's answer can never arrive, and waiting out the
+        timeout would only delay saying so."""
+        return any(s.request_id is not None and not s.answered for s in self._streams)
+
+    def _take_unanswered(self) -> NoPendingMessages | None:
+        if self._unanswered is None or self._owed():
+            return None
+        origin, self._unanswered = self._unanswered, None
+        return NoPendingMessages(f"Server closed the {origin} stream without answering")
 
     def _can_resume(self, s: Stream) -> bool:
         # Resumption (2025-03-26 to 2025-11-25) needs an event id to resume from.
@@ -473,10 +484,9 @@ class HttpTransport:
         while True:
             if self._inbox:
                 return self._inbox.popleft()
+            if (dead := self._take_unanswered()) is not None:
+                raise dead
             if not self._streams and self._q.empty():
-                origin, self._unanswered = self._unanswered, None
-                if origin is not None:
-                    raise NoPendingMessages(f"Server closed the {origin} stream without answering")
                 raise NoPendingMessages("No open response stream from server")
             remaining = deadline - time.monotonic()
             try:
@@ -495,6 +505,8 @@ class HttpTransport:
                 self._process(kind, s, item)
             except TransportError as e:
                 eprint(red(f"Stream error: {e}"))
+        if (dead := self._take_unanswered()) is not None:
+            eprint(red(f"Stream error: {dead}"))
         out = list(self._inbox)
         self._inbox.clear()
         return out

@@ -143,7 +143,10 @@ toggles display of all traffic.
 
 - **Streamable HTTP** (2025-03-26 onwards): JSON or SSE replies,
   sessions, the GET listening stream (`/listen`), and resumption of
-  broken streams.
+  broken streams.  A request whose stream ends unanswered and cannot be
+  resumed is reported as soon as no other request is still waiting for
+  its answer, rather than at the timeout: the answer could only come on
+  that stream.
 - **HTTP+SSE** (2024-11-05, deprecated): used automatically when
   `initialize` over Streamable HTTP gets a 400, 404 or 405, or forced
   with `--transport sse`.  The POST endpoint must be on the same origin

@@ -35,6 +35,7 @@ import json
 import queue
 import ssl
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -150,6 +151,8 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
                             self.wfile.write(f"retry: {s['sse_retry_ms']}\n\n".encode())
                             self.wfile.flush()
                         return
+                elif action == "sleep":
+                    time.sleep(arg)
                 elif action == "await":
                     to_send = server.responses.get(timeout=10)
                 elif action == "hold":

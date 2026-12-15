@@ -394,6 +394,53 @@ class TestHttpStreams:
             t.receive()
         t.close()
 
+    def test_unanswered_stream_fails_fast_with_get_stream_open(self, fake_http) -> None:  # noqa: ANN001
+        # The GET stream never carries a response, so it must not keep us
+        # waiting out the timeout for an answer that cannot come.
+        srv = fake_http(self._scenario(drop_after=1, resumable=False, get_events=[]))
+        t = HttpTransport(srv.url, timeout=5)
+        t.trace = False
+        self._init(t)
+        t.open_listen_stream()
+        t.send(_req(2, "tools/call", {"name": "t"}))
+        t.receive()
+        start = time.monotonic()
+        with pytest.raises(NoPendingMessages, match="tools/call stream without answering"):
+            t.receive()
+        assert time.monotonic() - start < 2
+        t.close()
+
+    def test_unanswered_stream_waits_for_another_owed_response(self, fake_http) -> None:  # noqa: ANN001
+        # Another request still in flight may be what the caller waits for.
+        scen = self._scenario(drop_after=1, resumable=False)
+        scen["tools"].append({"name": "slow", "inputSchema": {"type": "object"}})
+        scen["tool_scripts"]["slow"] = [{"sleep": 1}, {"reply": {"content": []}}]
+        srv = fake_http(scen)
+        t = HttpTransport(srv.url, timeout=5)
+        t.trace = False
+        self._init(t)
+        t.send(_req(2, "tools/call", {"name": "slow"}))
+        t.send(_req(3, "tools/call", {"name": "t"}))
+        got: list[Any] = []
+        while not any(m.get("id") == 2 for m in got):  # must not raise for 3 first
+            got.append(t.receive())
+        with pytest.raises(NoPendingMessages, match="without answering"):
+            t.receive()
+        t.close()
+
+    def test_poll_reports_an_unanswered_stream(self, fake_http, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
+        srv = fake_http(self._scenario(drop_after=1, resumable=False))
+        t = HttpTransport(srv.url, timeout=5)
+        t.trace = False
+        self._init(t)
+        t.send(_req(2, "tools/call", {"name": "t"}))
+        deadline = time.monotonic() + 5
+        while "without answering" not in capsys.readouterr().err and time.monotonic() < deadline:
+            t.poll()
+            time.sleep(0.05)
+        assert time.monotonic() < deadline
+        t.close()
+
     def test_no_resume_in_stateless_era(self, fake_http) -> None:  # noqa: ANN001
         srv = fake_http(self._scenario(drop_after=1, session_id=None))
         t = HttpTransport(srv.url, timeout=10)
