@@ -135,6 +135,10 @@ class HttpTransport:
         self._q: queue.Queue[tuple[str, Any, Any]] = queue.Queue()
         self._streams: set[Stream] = set()
         self._get_stream: Stream | None = None
+        # A request stream that ended unanswered while another stream was open.
+        # Reader threads report their ends in any order, so remember it for when
+        # the last stream ends, rather than letting that order pick the error.
+        self._unanswered: str | None = None
         self.batches_received = 0
         self.resumptions = 0
         self.primed_streams = 0
@@ -267,6 +271,7 @@ class HttpTransport:
 
     def _handle_response(self, resp: Any, origin: str, request_id: Any) -> None:
         keep_open = False
+        self._unanswered = None  # a new exchange: an older unanswered stream is old news
         try:
             self.last_status = resp.status
             self.last_headers = dict(resp.headers)
@@ -414,7 +419,9 @@ class HttpTransport:
             if error is not None:
                 raise ConnectionClosed(f"Response stream for {s.origin} broke: {error}") from None
             if not self._streams:
+                self._unanswered = None
                 raise NoPendingMessages(f"Server closed the {s.origin} stream without answering")
+            self._unanswered = s.origin
 
     def _can_resume(self, s: Stream) -> bool:
         # Resumption (2025-03-26 to 2025-11-25) needs an event id to resume from.
@@ -467,6 +474,9 @@ class HttpTransport:
             if self._inbox:
                 return self._inbox.popleft()
             if not self._streams and self._q.empty():
+                origin, self._unanswered = self._unanswered, None
+                if origin is not None:
+                    raise NoPendingMessages(f"Server closed the {origin} stream without answering")
                 raise NoPendingMessages("No open response stream from server")
             remaining = deadline - time.monotonic()
             try:

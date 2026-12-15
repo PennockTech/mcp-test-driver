@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import json
+import queue
 import sys
+import time
 from typing import Any
 
 import pytest
@@ -367,6 +369,28 @@ class TestHttpStreams:
         t.send(_req(2, "tools/call", {"name": "t"}))
         t.receive()
         with pytest.raises(NoPendingMessages, match="without answering"):
+            t.receive()
+        t.close()
+
+    def test_unanswered_stream_reported_whichever_stream_ends_last(self, fake_http) -> None:  # noqa: ANN001
+        # Reader threads report stream ends in any order.  Force the order that
+        # once fell through to "No open response stream": the initialize stream
+        # reports its end only after the tools/call stream has ended unanswered.
+        class LateInitializeEnd(queue.Queue):
+            def put(self, item: Any, block: bool = True, timeout: float | None = None) -> None:
+                kind, s, _ = item
+                if kind == "end" and s.request_id == 1:
+                    time.sleep(0.5)
+                super().put(item, block, timeout)
+
+        srv = fake_http(self._scenario(drop_after=1, resumable=False))
+        t = HttpTransport(srv.url, timeout=10)
+        t.trace = False
+        t._q = LateInitializeEnd()
+        self._init(t)
+        t.send(_req(2, "tools/call", {"name": "t"}))
+        t.receive()
+        with pytest.raises(NoPendingMessages, match="tools/call stream without answering"):
             t.receive()
         t.close()
 
