@@ -24,7 +24,10 @@ carries its protocol version and capabilities in `_meta`.
 By default the driver acts as the spec's dual-era client.  It probes with
 `server/discover`, stays stateless if the server understands, and
 otherwise falls back to `initialize`.  The start-up report (`/info`)
-shows what was tried and why.
+shows what was tried and why.  Its "Features" line names what the
+server offers; `/features` gives one line per facility (tools, apps,
+skills, tasks, logging, icons, ...) with the commands that explore it,
+from what is already known, without sending anything.
 
 - `--era handshake` skips the probe; `--era stateless` refuses
   handshake-era servers.

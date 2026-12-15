@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import versions
 from .checks import check_session
+from .features import facilities, summary
 from .color import bold, dim, green, yellow
 from .sanitize import safe_json, sanitize, sanitize_any
 
@@ -124,6 +125,9 @@ def print_report(
         if counts:
             print(bold("Lists"))
             print(f"  {', '.join(counts)}")
+        offered = summary(facilities(session, cache.lists))
+        print(bold("Features"))
+        print(f"  {offered or dim('(none found)')}  {dim('/features for details')}")
 
     findings = session.findings.take_unshown()
     if all_findings:

@@ -24,6 +24,7 @@ src/mcp_test_driver/
   probe.py       active probes and the /check suite
   diagnostics.py Finding, DiagnosticLog, print_findings
   report.py      the connection report (start-up, /info)
+  features.py    what the server offers, per facility, for /features and the report
   render.py      rendering results and content blocks, sanitized
   sanitize.py    sanitize() / safe_json() for all server-supplied text
   fetch.py       narrow fetcher for server-supplied URLs (JSON documents, icon bytes)

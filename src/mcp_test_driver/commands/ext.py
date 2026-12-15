@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim, red, yellow
 from ..diagnostics import Level, print_findings
+from ..features import APP_MIME, app_uri
 from ..messages import as_obj
 from ..parse import parse_args
 from ..provenance import Provenance
@@ -23,10 +24,6 @@ from .saving import save_args, save_to_file
 
 if TYPE_CHECKING:
     from ..repl import Repl
-
-APPS_EXTENSION = "io.modelcontextprotocol/ui"
-SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
-APP_MIME = "text/html;profile=mcp-app"
 
 
 # ── declaring extensions ───────────────────────────────────────────────
@@ -146,11 +143,6 @@ def cmd_tasks(repl: Repl, rest: str) -> None:
 # ── MCP Apps (SEP-1865) ────────────────────────────────────────────────
 
 
-def _app_uri(tool: dict[str, Any]) -> str | None:
-    uri = as_obj(as_obj(tool.get("_meta")).get("ui")).get("resourceUri")
-    return uri if isinstance(uri, str) else None
-
-
 @command(
     "/app",
     group="Resources",
@@ -166,7 +158,7 @@ def cmd_app(repl: Repl, rest: str) -> None:
     if not words:
         found = False
         for t in tools:
-            uri = _app_uri(t)
+            uri = app_uri(t)
             if uri:
                 found = True
                 print(f"  {bold(sanitize_any(t.get('name')))} → {sanitize(uri)}")
@@ -183,7 +175,7 @@ def cmd_app(repl: Repl, rest: str) -> None:
         return
     target, path = args[0], Path(args[1])
     real = repl.cache.completion.real_tool_name(target)
-    uri = next((u for t in tools if t.get("name") == real and (u := _app_uri(t))), target)
+    uri = next((u for t in tools if t.get("name") == real and (u := app_uri(t))), target)
     result = repl.session.call("resources/read", {"uri": uri})
     contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
     html = next((c for c in contents if isinstance(c.get("text"), str)), None)

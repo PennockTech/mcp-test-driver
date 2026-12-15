@@ -22,6 +22,18 @@ def cmd_info(repl: Repl, rest: str) -> None:
     print_report(repl.session, repl.cache, all_findings=True)
 
 
+@command("/features", group="Diagnostics",
+         summary="What the server offers, one line each, and the commands to explore it")
+def cmd_features(repl: Repl, rest: str) -> None:
+    from ..features import facilities
+
+    for f in facilities(repl.session, repl.cache.lists, repl.server_card):
+        mark = green(f.status) if f.status == "yes" else (yellow(f.status) if f.status == "?" else dim(f.status))
+        # Pad before colouring: escape codes would throw the columns out.
+        print(f"  {f.name:<13}{mark}{' ' * (5 - len(f.status))}{f.detail:<28} {dim(f.commands)}")
+    print(dim("  Declared by the server or seen in its lists; \"no\" never stops you trying a command."))
+
+
 @command("/findings", alias="/f", group="Diagnostics",
          summary="List conformance findings so far", usage="/findings [clear]", words=("clear",))
 def cmd_findings(repl: Repl, rest: str) -> None:
