@@ -205,7 +205,7 @@ one you control.
 A Server Card (SEP-2127) is public metadata about a remote server: its
 identity, its endpoints and the headers or variables a client must
 supply.  `--server-card URL` reads it, and the AI Catalog at
-`/.well-known/ai-catalog.json`, **without connecting or logging in**, so
+`/.well-known/ai-catalog.json`, with plain HTTP GETs, **without an MCP session or logging in**, so
 it works on a server you have no credentials for yet; `--json` gives one
 document.  When the driver is connected, `/server-card` also compares
 the card with the live server; the live server wins, and a

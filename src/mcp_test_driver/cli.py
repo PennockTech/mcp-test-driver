@@ -154,8 +154,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--probe-versions", action="store_true",
                    help="offer each known revision in turn and report what the server negotiates")
     g.add_argument("--server-card", action="store_true",
-                   help="fetch and check the URL's Server Card and AI Catalog, then exit; never connects or "
-                        "logs in (status 1 on errors, 2 if neither document is found)")
+                   help="fetch and check the URL's Server Card and AI Catalog over HTTP, then exit; never "
+                        "opens an MCP session or logs in (status 1 on errors, 2 if neither document is found)")
     g.add_argument("--json", action="store_true",
                    help="with --check/--probe/--server-card: print one JSON document")
     g.add_argument("--conformance-client", action="store_true",
@@ -370,7 +370,7 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
 
 
 def run_card_report(args: argparse.Namespace) -> int:
-    """--server-card: the public card and catalog, read without connecting or authenticating."""
+    """--server-card: the public card and catalog, fetched over HTTP without an MCP session or authentication."""
     import json
 
     from .cards import report
