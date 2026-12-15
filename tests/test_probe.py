@@ -82,9 +82,24 @@ class TestProbes:
         assert ctx.session.state.version == "2025-11-25"  # reconnected as before
 
 
+    def test_get_405_is_not_flagged(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http(HANDSHAKE)  # no get_events: GET gets 405, which the spec allows
+        t = HttpTransport(srv.url, timeout=10)
+        t.trace = False
+        s = McpSession(t)
+        connect(s, ConnectOptions())
+        ctx = probe.context(s, SessionCache.build(s))
+        r = _by_id(probe.run([probe.probe_get_stream], ctx))
+        assert r["feature:get-stream"].outcome == Outcome.UNSUPPORTED
+        assert r["feature:get-stream"].claimed is False
+        assert not any(f.code == "probe-feature:get-stream" for f in s.findings)
+        t.close()
+
+
 class TestChecks:
     def test_stdio_checks(self, stdio_ctx) -> None:  # noqa: ANN001
-        r = _by_id(probe.run(probe.CHECKS, stdio_ctx({**HANDSHAKE, "capabilities": {"tools": {}, "completions": {}, "prompts": {}},
+        r = _by_id(probe.run(probe.CHECKS, stdio_ctx({**HANDSHAKE, "capabilities": {"tools": {}, "completions": {}, "prompts": {},
+                                                                                     "resources": {}},
                                                      "prompts": [{"name": "p", "arguments": [{"name": "a"}]}],
                                                      "completions": ["x"]})))
         assert r["tools-list"].outcome == Outcome.PASS
@@ -96,9 +111,26 @@ class TestChecks:
         assert r["dns-rebinding-protection"].outcome == Outcome.SKIP
 
     def test_stateless_resource_not_found(self, stdio_ctx) -> None:  # noqa: ANN001
-        r = _by_id(probe.run(probe.CHECKS, stdio_ctx(STATELESS)))
+        r = _by_id(probe.run(probe.CHECKS, stdio_ctx({**STATELESS, "capabilities": {"tools": {}, "resources": {}}})))
         assert r["sep-2164-resource-not-found"].outcome == Outcome.PASS  # -32602 in 2026
         assert r["caching"].outcome == Outcome.PASS
+
+    def test_resource_not_found_skipped_without_capability(self, stdio_ctx) -> None:  # noqa: ANN001
+        ctx = stdio_ctx(HANDSHAKE)  # advertises tools only, so -32601 would be right
+        r = _by_id(probe.run(probe.CHECKS, ctx))
+        assert r["sep-2164-resource-not-found"].outcome == Outcome.SKIP
+        assert not any("resource-not-found" in f.code for f in ctx.session.findings)
+
+    def test_origin_downgraded_with_bearer_token(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({**STATELESS, "require_bearer": "tok"})
+        t = HttpTransport(srv.url, timeout=10, extra_headers={"Authorization": "Bearer tok"})
+        t.trace = False
+        s = McpSession(t)
+        connect(s, ConnectOptions())
+        r = _by_id(probe.run([probe.probe_origin], probe.context(s, SessionCache.build(s))))
+        assert r["dns-rebinding-protection"].outcome == Outcome.WARN
+        assert "bearer" in r["dns-rebinding-protection"].detail
+        t.close()
 
     def test_http_header_checks_fail_on_lenient_server(self, fake_http) -> None:  # noqa: ANN001
         srv = fake_http(STATELESS)  # the fake does not validate headers or Origin

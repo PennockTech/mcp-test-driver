@@ -165,6 +165,11 @@ def probe_get_stream(ctx: Context) -> Result:
     try:
         open_stream()
     except HttpStatusError as e:
+        if e.status == 405:
+            # The stream is optional: a server without one MUST answer 405,
+            # so this is conformant and not a gap in what it claims.
+            return Result("feature:get-stream", "HTTP GET listening stream", Outcome.UNSUPPORTED,
+                          "HTTP 405 (allowed: no GET stream offered)", intro, False, claimed)
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.UNSUPPORTED, f"HTTP {e.status}", intro, claimed)
     except TransportError as e:
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.ERROR, str(e), intro, claimed)
@@ -246,7 +251,21 @@ def probe_origin(ctx: Context) -> Result:
         return Result("dns-rebinding-protection", title, Outcome.PASS, "HTTP 403")
     if status is not None and status >= 400:
         return Result("dns-rebinding-protection", title, Outcome.WARN, f"HTTP {status} (2025-11-25 says 403)")
+    if _sends_bearer(ctx):
+        # A browser cannot attach our token, so a rebinding attack would get
+        # nowhere; some servers skip Origin checks on bearer-only endpoints.
+        return Result("dns-rebinding-protection", title, Outcome.WARN,
+                      "accepted a request from http://evil.example (bearer token sent, which limits the risk)")
     return Result("dns-rebinding-protection", title, Outcome.FAIL, "accepted a request from http://evil.example")
+
+
+def _sends_bearer(ctx: Context) -> bool:
+    """Whether our requests carry a bearer token (--bearer-env, --header or OAuth)."""
+    base_headers = getattr(ctx.session.transport, "base_headers", None)
+    if base_headers is None:
+        return False
+    return any(k.lower() == "authorization" and v.lower().startswith("bearer ")
+               for k, v in base_headers().items())
 
 
 # ── error-handling checks ──────────────────────────────────────────────
@@ -276,9 +295,12 @@ def check_unknown_tool(ctx: Context) -> Result:
 
 
 def check_resource_not_found(ctx: Context) -> Result:
+    title = "missing resource gets the right error"
+    if "resources" not in ctx.session.server_capabilities:
+        # Without the capability, -32601 for resources/read is the right answer.
+        return Result("sep-2164-resource-not-found", title, Outcome.SKIP, "'resources' not advertised")
     resp = _call(ctx, "resources/read", {"uri": _NO_SUCH_URI})
     code = as_obj(resp.get("error")).get("code")
-    title = "missing resource gets the right error"
     want = -32602 if ctx.spec.era == "stateless" else versions.RESOURCE_NOT_FOUND_HANDSHAKE
     if code == want:
         return Result("sep-2164-resource-not-found", title, Outcome.PASS, str(code))
