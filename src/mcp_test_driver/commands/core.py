@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ..repl import Repl
 
 
-@command("/help", alias="/h", group="Session", arg=Arg.COMMAND,
+@command("/help", alias=("/h", "/?"), group="Session", arg=Arg.COMMAND,
          summary="Show help (or /help <tool|command>)")
 def cmd_help(repl: Repl, rest: str) -> None:
     from ..completion import schedule_restore_input

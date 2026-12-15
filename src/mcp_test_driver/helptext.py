@@ -20,7 +20,7 @@ def show_general_help() -> None:
     for group, cmds in commands.by_group():
         print(f"  {group}:")
         for c in cmds:
-            alias = c.alias or ""
+            alias = " ".join(c.aliases)
             print(f"    {bold(c.name):24s} {alias:7s} {dim(c.summary)}")
         print()
     print("  Tool invocation:")
@@ -46,7 +46,7 @@ def show_general_help() -> None:
 
 
 def show_command_help(cmd: commands.Command) -> None:
-    alias = f" ({cmd.alias})" if cmd.alias else ""
+    alias = f" ({', '.join(cmd.aliases)})" if cmd.aliases else ""
     print(f"\n  {bold(cmd.name)}{alias}: {cmd.summary}")
     if cmd.usage != cmd.name:
         for line in cmd.usage.splitlines():

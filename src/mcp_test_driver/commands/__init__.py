@@ -51,7 +51,7 @@ Handler = Callable[["Repl", str], "bool | None"]
 @dataclass(frozen=True)
 class Command:
     name: str
-    alias: str
+    aliases: tuple[str, ...]
     summary: str
     usage: str
     group: str
@@ -70,19 +70,20 @@ def command(
     *,
     summary: str,
     group: str,
-    alias: str = "",
+    alias: str | tuple[str, ...] = (),
     usage: str = "",
     arg: Arg = Arg.NONE,
     words: tuple[str, ...] = (),
 ) -> Callable[[Handler], Handler]:
     assert name.startswith(BUILTIN_PREFIX) and group in GROUPS, name
+    aliases = (alias,) if isinstance(alias, str) and alias else tuple(alias)
 
     def register(func: Handler) -> Handler:
-        if name in REGISTRY or (alias and alias in ALIASES):
+        if name in REGISTRY or any(a in ALIASES or a in REGISTRY for a in aliases):
             raise ValueError(f"duplicate command {name}")
-        REGISTRY[name] = Command(name, alias, summary, usage or name, group, arg, func, words)
-        if alias:
-            ALIASES[alias] = name
+        REGISTRY[name] = Command(name, aliases, summary, usage or name, group, arg, func, words)
+        for a in aliases:
+            ALIASES[a] = name
         return func
 
     return register

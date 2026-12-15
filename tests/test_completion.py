@@ -59,8 +59,8 @@ class TestRegistry:
     def test_names_and_aliases_have_prefix(self) -> None:
         for cmd in commands.REGISTRY.values():
             assert cmd.name.startswith(BUILTIN_PREFIX)
-            if cmd.alias:
-                assert cmd.alias.startswith(BUILTIN_PREFIX)
+            for alias in cmd.aliases:
+                assert alias.startswith(BUILTIN_PREFIX)
 
     def test_aliases_resolve(self) -> None:
         for alias, name in commands.ALIASES.items():
@@ -80,6 +80,14 @@ class TestRegistry:
     def test_duplicate_registration_rejected(self) -> None:
         with pytest.raises(ValueError):
             commands.command("/help", summary="x", group="Session")(lambda r, s: None)
+        with pytest.raises(ValueError):  # any alias in a tuple clashing is enough
+            commands.command("/fresh", alias=("/fr", "/?"), summary="x", group="Session")(lambda r, s: None)
+        assert "/fresh" not in commands.REGISTRY and "/fr" not in commands.ALIASES
+
+    def test_several_aliases(self) -> None:
+        assert commands.resolve("/?") is commands.resolve("/h") is commands.REGISTRY["/help"]
+        assert commands.REGISTRY["/help"].aliases == ("/h", "/?")
+        assert {"/h", "/?"} <= commands.all_words()
 
     def test_display_tool_name(self) -> None:
         assert commands.display_tool_name("/quit") == "quit"
