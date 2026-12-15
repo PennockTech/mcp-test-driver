@@ -25,6 +25,10 @@ dependencies = [
   "urllib3>=2.0",
 ]
 
+[project.optional-dependencies]
+# Validates structuredContent against a tool's outputSchema (decision 0007).
+validate = ["jsonschema"]
+
 [project.urls]
 homepage = "https://mcp-test-driver.pennock.tech/"
 repository = "https://github.com/PennockTech/mcp-test-driver"
@@ -44,6 +48,7 @@ dev = [
 
   "pytest",
   "tox",
+  "jsonschema",
   "tox-uv",
 ]
 

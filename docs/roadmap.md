@@ -23,7 +23,5 @@ feature.  This file lists what is not done.  It is the only such list.
 - Compare `--check` verdicts with the official conformance suite's
   *server* leg automatically.  Done by hand so far: verdicts agree where
   scenarios overlap.
-- Declare `jsonschema` as an optional extra (`validate`).  Today it is
-  used only when already installed.
 - The next dated spec revision is targeted for 2027-03-30 (SEP-3398);
   see the `new-mcp-revision` skill.

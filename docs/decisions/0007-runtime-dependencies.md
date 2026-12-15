@@ -1,6 +1,6 @@
 # 0007: Runtime dependencies are `gnureadline` and `urllib3` only
 
-Status: Accepted (2026-04-01; extended 2026-11-12)
+Status: Accepted (2026-04-01; extended 2026-11-12, 2026-12-15)
 
 ## Context
 
@@ -25,7 +25,10 @@ Three dependencies were weighed.
 - Depend on `gnureadline` and prefer it; fall back to stdlib `readline`
   with a warning when it is libedit.
 - Do not depend on `jsonschema`.  Use it when it is importable; otherwise
-  record a note that the validation was skipped.
+  record a note that the validation was skipped.  It is offered as the
+  `validate` extra (`mcp-test-driver[validate]`) and is in the `dev`
+  group, so the test suite exercises both the validating branch and,
+  with the import blocked, the fallback.
 - OAuth uses the standard library plus `urllib3`: no OAuth or crypto
   package.
 

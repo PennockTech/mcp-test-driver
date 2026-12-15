@@ -118,7 +118,8 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
   checks it against the digest from the listing.
 - **Structured output**: a tool with an `outputSchema` that returns no
   `structuredContent` is flagged.  If the `jsonschema` package is
-  installed alongside, the content is validated against the schema too.
+  installed alongside (`uvx 'mcp-test-driver[validate]'`), the content
+  is validated against the schema too.
 
 ## Raw protocol access
 

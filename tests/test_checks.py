@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from mcp_test_driver import checks, versions
@@ -145,12 +147,15 @@ class TestToolResults:
         checks.check_tool_result(log, versions.V2025_06_18, self.TOOL, {"content": [], "isError": True})
         assert not log.items
 
-    def test_validation_or_note(self) -> None:
+    def test_validated_with_jsonschema(self) -> None:
+        pytest.importorskip("jsonschema")
         log = DiagnosticLog()
         checks.check_tool_result(log, versions.V2025_06_18, self.TOOL, {"content": [], "structuredContent": {"n": "x"}})
-        try:
-            import jsonschema  # noqa: F401
-        except ImportError:
-            assert "structured-content-unvalidated" in _codes(log)
-        else:
-            assert "structured-content-invalid" in _codes(log)
+        assert "structured-content-invalid" in _codes(log)
+
+    def test_note_without_jsonschema(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A None entry in sys.modules makes the import raise ImportError.
+        monkeypatch.setitem(sys.modules, "jsonschema", None)
+        log = DiagnosticLog()
+        checks.check_tool_result(log, versions.V2025_06_18, self.TOOL, {"content": [], "structuredContent": {"n": "x"}})
+        assert "structured-content-unvalidated" in _codes(log)

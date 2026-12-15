@@ -209,7 +209,7 @@ def check_tool_result(log: DiagnosticLog, spec: SpecVersion, tool: dict[str, Any
                       "server/tools#output-schema")
         return
     try:
-        import jsonschema  # ty: ignore[unresolved-import]
+        import jsonschema
     except ImportError:
         log.note("structured-content-unvalidated",
                  "install the jsonschema package to validate structuredContent against outputSchema")
