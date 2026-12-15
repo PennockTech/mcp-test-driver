@@ -1,6 +1,6 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""Tests for OAuth discovery diagnostics, the JSON fetcher and server cards."""
+"""Tests for OAuth discovery diagnostics and the JSON fetcher."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ import os
 import subprocess
 import sys
 from typing import Any
-
-import pytest
 
 from mcp_test_driver.auth_diag import (
     as_candidates,
@@ -153,22 +151,3 @@ def test_cli_with_bearer_token(fake_http) -> None:  # noqa: ANN001
                        env={**os.environ, "TOKEN": "good"})
     assert r.returncode == 0, r.stderr
     assert '"text": "ok"' in r.stdout
-
-
-def test_server_card_compared(fake_http, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
-    from mcp_test_driver.negotiate import ConnectOptions, connect
-    from mcp_test_driver.protocol import McpSession
-    from mcp_test_driver.repl import Repl
-    from mcp_test_driver.transport import HttpTransport
-
-    card = {"name": "other-name", "version": "1.0", "supportedProtocolVersions": ["2025-06-18"]}
-    srv = fake_http({"tools": SAMPLE_TOOLS, "documents": {"/mcp/server-card": card}})
-    t = HttpTransport(srv.url, timeout=10)
-    t.trace = False
-    s = McpSession(t)
-    connect(s, ConnectOptions(era="handshake"))
-    Repl(s).handle_line("/server-card")
-    out = capsys.readouterr().out
-    assert "other-name" in out and "AI catalog" in out
-    assert {"server-card-mismatch", "server-card-versions"} <= {f.code for f in s.findings}
-    t.close()

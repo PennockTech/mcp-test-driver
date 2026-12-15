@@ -16,6 +16,7 @@ from .completion import (
     setup_readline,
 )
 from .diagnostics import Level, print_findings
+from .fetch import JsonFetcher
 from .net import NetConfig
 from .parse import parse_args
 from .protocol import McpError, RequestCancelled
@@ -26,6 +27,7 @@ from .transport.params import param_headers
 from .versions import Feature
 
 if TYPE_CHECKING:
+    from .cards import CardReport
     from .protocol import McpSession
 
 # Lists the REPL caches: kind → (method, result key, capability that advertises it).
@@ -126,8 +128,11 @@ class Repl:
 
     def __init__(self, session: McpSession, *, cache: SessionCache | None = None, net: NetConfig | None = None) -> None:
         self.session = session
-        # Settings for fetches the REPL makes itself (metadata, server cards).
+        # Settings for fetches the REPL makes itself (metadata, server cards, icons).
         self.net: NetConfig | None = net if net is not None else getattr(session.transport, "net", None)
+        self._fetcher: JsonFetcher | None = None
+        # The last /server-card report, so /icon can list the card's icons.
+        self.server_card: CardReport | None = None
         self.cache = cache if cache is not None else SessionCache.build(session)
         self.trace_enabled = session.transport.trace
         self.last_response: dict[str, Any] | None = None
@@ -139,6 +144,14 @@ class Repl:
         # Commands that failed (transport or JSON-RPC errors), for --exec.
         self.failures = 0
         session.notification_listeners.append(self._on_notification)
+
+    def fetcher(self) -> JsonFetcher:
+        """One fetcher, and so one DNS pin table, for every fetch the REPL makes."""
+        if self._fetcher is None:
+            if self.net is None:
+                self.net = NetConfig.from_env()
+            self._fetcher = JsonFetcher(net=self.net)
+        return self._fetcher
 
     def _on_notification(self, msg: dict[str, Any]) -> None:
         kinds = _LIST_CHANGED.get(str(msg.get("method")))

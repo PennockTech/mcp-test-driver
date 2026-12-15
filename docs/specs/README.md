@@ -11,6 +11,7 @@ the fetch time.
 | `<rev>/schema.ts` | `schema/<rev>/schema.ts` | The TypeScript source of that schema, with full doc comments |
 | `<rev>/changelog.mdx` | `docs/specification/<rev>/changelog.mdx` | Changes from the previous revision (2024-11-05 has none) |
 | `conformance/<rev>.yaml` | `modelcontextprotocol/conformance` `requirements/<rev>.yaml` | Frozen list of conformance scenarios required for the revision |
+| `ext-server-card/` | `modelcontextprotocol/ext-server-card` (Apache-2.0, `LICENSE` included) | The Server Card extension (SEP-2127): `schema.ts` (source of truth), `schema.json`, `docs/discovery.md`, and valid/invalid example cards that `tests/test_cards.py` runs the card checks on |
 
 Revisions: `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`,
 `2026-07-28`, plus `draft` (unreleased; it still declares

@@ -1,17 +1,15 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""Builtins that fetch documents beside the MCP endpoint: auth metadata, server cards."""
+"""Builtins that fetch documents beside the MCP endpoint: auth metadata, server cards, icons."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit, urlunsplit
 
 from ..color import bold, dim, red
-from ..diagnostics import Level, print_findings
-from ..fetch import JsonFetcher
-from ..messages import as_obj
-from ..sanitize import safe_json, sanitize, sanitize_any
+from ..diagnostics import print_findings
+from ..sanitize import sanitize
+from ..transport.http_sse import HttpSseTransport
 from . import command
 
 if TYPE_CHECKING:
@@ -31,7 +29,7 @@ def auth_discover(repl: Repl) -> Any:
     url = _http_url(repl)
     if url is None:
         return None
-    fetcher = JsonFetcher(net=repl.net)
+    fetcher = repl.fetcher()
     disc = discover(url, repl.session.last_www_authenticate, repl.session.findings, fetcher,
                     protocol_version=repl.session.state.version)
     print(bold("OAuth discovery"))
@@ -51,7 +49,7 @@ def _oauth_client(repl: Repl, create: bool) -> Any:
         if url is None:
             return None
         auth = OAuthClient(url, OAuthOptions(), repl.session.findings,
-                           fetcher=JsonFetcher(net=repl.net),
+                           fetcher=repl.fetcher(),
                            protocol_version=repl.session.state.version)
         setattr(transport, "auth", auth)
     return auth
@@ -103,45 +101,23 @@ def cmd_auth(repl: Repl, rest: str) -> None:
     print_findings(repl.session.findings.take_unshown())
 
 
-def _card_urls(url: str) -> list[tuple[str, str]]:
-    p = urlsplit(url)
-    origin = urlunsplit((p.scheme, p.netloc, "", "", ""))
-    return [
-        ("server card", url.rstrip("/") + "/server-card"),
-        ("AI catalog", origin + "/.well-known/ai-catalog.json"),
-    ]
-
-
 @command("/server-card", group="Diagnostics",
-         summary="Fetch the Server Card and AI Catalog (SEP-2127) and compare with the live server",
-         usage="/server-card [url]")
+         summary="Fetch and check the Server Card and AI Catalog (SEP-2127), and compare with the live server",
+         usage="/server-card [mcp-url]   default: the connected endpoint")
 def cmd_server_card(repl: Repl, rest: str) -> None:
+    from ..cards import Live, report
+
     url = rest.strip() or _http_url(repl)
     if not url:
         return
-    fetcher = JsonFetcher(net=repl.net)
-    for label, doc_url in _card_urls(url):
-        got = fetcher.get(doc_url)
-        print(f"{bold(label)}: {sanitize(doc_url)} → {got.describe()}")
-        if got.ok:
-            print(safe_json(got.data))
-            if label == "server card":
-                _compare_card(repl, as_obj(got.data))
-
-
-def _compare_card(repl: Repl, card: dict[str, Any]) -> None:
-    """Cards are static; when they disagree with the live server, the server wins."""
-    log = repl.session.findings
-    info = repl.session.server_info
-    for key in ("name", "version"):
-        if key in card and key in info and card[key] != info[key]:
-            log.violation("server-card-mismatch",
-                          f"server card {key} {sanitize_any(card[key])!r} differs from live "
-                          f"{sanitize_any(info[key])!r}", "SEP-2127", level=Level.WARNING)
-    versions = card.get("supportedProtocolVersions")
-    current = repl.session.state.version
-    if isinstance(versions, list) and current and current not in versions:
-        log.violation("server-card-versions",
-                      f"server card does not list the negotiated version {current}", "SEP-2127",
-                      level=Level.WARNING)
-    print_findings(log.take_unshown())
+    live = None
+    state, transport = repl.session.state, repl.session.transport
+    # The live server is compared only when the card is about the endpoint we are connected to.
+    if state.initialized and getattr(transport, "url", None) == url:
+        kind = "sse" if isinstance(transport, HttpSseTransport) else "streamable-http"
+        live = Live(state.server_info, state.version, list(state.supported), kind)
+    rep = report(repl.session.findings, repl.fetcher(), url, live)
+    repl.server_card = rep
+    for line in rep.lines:
+        print(line)
+    print_findings(repl.session.findings.take_unshown())

@@ -16,6 +16,10 @@ Extra scenario keys:
     require_bearer   reject requests without "Authorization: Bearer <this>" (401)
     www_authenticate the WWW-Authenticate header sent with that 401
     documents        {path: json} served on GET (metadata, server cards)
+    document_headers {path: {header: value}} sent with that document; a
+                     "Content-Type" here replaces application/json, and a
+                     request whose If-None-Match equals the "ETag" here gets 304
+    raw_documents    {path: [content-type, base64 body]} served on GET (icons)
     oauth            run a fake authorization server (see auth_server.py) and
                      require its tokens on the MCP endpoint
     tls              {"certfile": ..., "keyfile": ...}: serve https
@@ -26,6 +30,7 @@ Extra scenario keys:
 
 from __future__ import annotations
 
+import base64
 import json
 import queue
 import ssl
@@ -220,7 +225,16 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
                     self.wfile.write(body)
                     return
             if path in s.get("documents", {}):
-                self._send(200, json.dumps(s["documents"][path]).encode())
+                extra = dict(s.get("document_headers", {}).get(path, {}))
+                ctype = extra.pop("Content-Type", "application/json")
+                if "ETag" in extra and self.headers.get("If-None-Match") == extra["ETag"]:
+                    self._send(304, headers=extra)
+                    return
+                self._send(200, json.dumps(s["documents"][path]).encode(), ctype=ctype, headers=extra)
+                return
+            if path in s.get("raw_documents", {}):
+                ctype, b64 = s["raw_documents"][path]
+                self._send(200, base64.b64decode(b64), ctype=ctype)
                 return
             if path != "/mcp":
                 self._send(404)

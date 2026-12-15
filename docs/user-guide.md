@@ -144,7 +144,15 @@ Redirects are never followed.
 ## Proxies and TLS trust
 
 Every HTTP request the driver makes (MCP traffic, metadata and OAuth
-fetches, server cards) follows the same proxy and certificate settings.
+fetches, server cards, icons) follows the same proxy and certificate
+settings.
+
+**DNS pinning:** each host name is looked up once per session, and every
+direct connection to it goes to the address that first answered, so a
+server cannot move the session, or a same-origin fetch, to another host
+by changing its DNS records.  TLS still checks the certificate against
+the name.  `/reconnect resolve` looks names up again; the start-up
+report shows the pinned address.  Through a proxy, the proxy resolves.
 
 **Proxies** come from the usual environment variables, as curl reads
 them: `https_proxy` for https targets, `http_proxy` for http, then
@@ -181,6 +189,23 @@ mcp-test-driver https://example.com/mcp
 
 A proxy that re-signs TLS sees everything, bearer tokens included; use
 one you control.
+
+## Server Cards
+
+A Server Card (SEP-2127) is public metadata about a remote server: its
+identity, its endpoints and the headers or variables a client must
+supply.  `--server-card URL` reads it, and the AI Catalog at
+`/.well-known/ai-catalog.json`, **without connecting or logging in**, so
+it works on a server you have no credentials for yet; `--json` gives one
+document.  When the driver is connected, `/server-card` also compares
+the card with the live server; the live server wins, and a
+disagreement is a finding.
+
+Findings cover the card's schema, its media type, CORS and caching
+headers (including a conditional GET that should get `304`), secrets or
+private endpoints published in it, its icons, and catalog entries.
+Cards linked from the catalog are fetched only from the catalog's own
+origin.
 
 ## Authorization
 

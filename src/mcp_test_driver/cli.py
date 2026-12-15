@@ -153,7 +153,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--probe", action="store_true", help="probe which features the server supports, then exit")
     g.add_argument("--probe-versions", action="store_true",
                    help="offer each known revision in turn and report what the server negotiates")
-    g.add_argument("--json", action="store_true", help="with --check/--probe: print one JSON document")
+    g.add_argument("--server-card", action="store_true",
+                   help="fetch and check the URL's Server Card and AI Catalog, then exit; never connects or "
+                        "logs in (status 1 on errors, 2 if neither document is found)")
+    g.add_argument("--json", action="store_true",
+                   help="with --check/--probe/--server-card: print one JSON document")
     g.add_argument("--conformance-client", action="store_true",
                    help="act as a client for the official conformance runner (reads MCP_CONFORMANCE_*)")
 
@@ -220,6 +224,8 @@ def main(argv: list[str] | None = None) -> None:
     if not args.target:
         parser.print_usage()
         sys.exit(1)
+    if args.server_card:
+        sys.exit(run_card_report(args))
     if args.conformance_client:
         conformance_setup(args)
     if args.protocol_version and not versions.is_known(args.protocol_version):
@@ -361,6 +367,44 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
                 break
         sys.exit(1 if repl.failures else 0)
     repl.run()
+
+
+def run_card_report(args: argparse.Namespace) -> int:
+    """--server-card: the public card and catalog, read without connecting or authenticating."""
+    import json
+
+    from .cards import report
+    from .diagnostics import DiagnosticLog, Level, print_findings
+    from .fetch import JsonFetcher
+    from .sanitize import safe_json
+
+    target: list[str] = args.target
+    if len(target) != 1 or not target[0].startswith(("http://", "https://")):
+        print("Error: --server-card takes one http(s) MCP endpoint URL", file=sys.stderr)
+        return 2
+    try:
+        net = NetConfig.from_env(proxy=args.proxy, ca_bundle=args.ca_bundle, insecure=args.insecure)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    log = DiagnosticLog()
+    rep = report(log, JsonFetcher(net=net), target[0])
+    status = 2 if not rep.found else 1 if log.worst() == Level.ERROR else 0
+    if args.json:
+        doc = {
+            "target": target[0],
+            "card_url": rep.card_url,
+            "card": rep.card,
+            "findings": [{"level": f.level.name.lower(), "kind": str(f.kind), "code": f.code,
+                          "message": f.message, "spec_ref": f.spec_ref} for f in log],
+            "result": ["pass", "fail", "not-found"][status],
+        }
+        print(safe_json(json.loads(json.dumps(doc, default=str))))
+        return status
+    for line in rep.lines:
+        print(line)
+    print_findings(log.take_unshown())
+    return status
 
 
 def run_batch(session: McpSession, repl: Repl, args: argparse.Namespace) -> int:
@@ -547,3 +591,4 @@ def report_auth(session: McpSession, err: AuthRequiredError) -> None:
     print_findings(session.findings.take_unshown())
     if getattr(session.transport, "auth", None) is None:
         print("Use --oauth to log in, or --bearer-env VAR to supply a token.", file=sys.stderr)
+    print("Its public Server Card can be checked without logging in: --server-card.", file=sys.stderr)

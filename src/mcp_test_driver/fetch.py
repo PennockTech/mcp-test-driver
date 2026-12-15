@@ -1,16 +1,18 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""Fetching JSON documents a server points us at (auth metadata, server cards).
+"""Fetching documents a server points us at (auth metadata, server cards, icons).
 
 The URLs come from the server, so the fetch is deliberately narrow:
 GET only, no redirects, HTTPS required except for loopback hosts, a small
-size cap, and no credentials sent unless the caller passes them.
+size cap, and no credentials sent unless the caller passes them.  The
+connection is DNS-pinned like every other (decision 0018), so a fetch
+from the same origin as the MCP endpoint reaches the same host.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -32,6 +34,8 @@ class Fetched:
     data: Any = None  # parsed JSON, when the body was JSON
     error: str | None = None
     content_type: str = ""
+    headers: dict[str, str] = field(default_factory=dict)  # names lower-cased
+    body: bytes = b""
 
     @property
     def ok(self) -> bool:
@@ -73,31 +77,35 @@ class JsonFetcher:
         )
 
     def get(self, url: str, headers: dict[str, str] | None = None) -> Fetched:
+        """GET a JSON document.  Headers given here override the default Accept."""
+        got = self.get_bytes(url, {"Accept": "application/json", **(headers or {})})
+        if got.body.strip() and got.error is None:
+            try:
+                got.data = json.loads(got.body)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                got.data = None
+        return got
+
+    def get_bytes(self, url: str, headers: dict[str, str] | None = None, *,
+                  max_bytes: int = MAX_METADATA_BYTES) -> Fetched:
+        """GET without interpreting the body; 304 is a normal answer, not a redirect."""
         reason = url_allowed(url)
         if reason:
             return Fetched(url, None, error=reason)
         try:
-            resp = self._pool.request(
-                "GET", url, headers={"Accept": "application/json", **(headers or {})},
-                preload_content=False, redirect=False,
-            )
+            resp = self._pool.request("GET", url, headers=dict(headers or {}), preload_content=False, redirect=False)
         except urllib3.exceptions.HTTPError as e:
             return Fetched(url, None, error=f"fetch failed: {_reason(self._pool, url, e)}")
         try:
             ctype = resp.headers.get("Content-Type", "")
-            if 300 <= resp.status < 400:
+            hdrs = {k.lower(): v for k, v in resp.headers.items()}
+            if 300 <= resp.status < 400 and resp.status != 304:
                 return Fetched(url, resp.status, error=f"redirect to {resp.headers.get('Location', '?')} not followed",
-                               content_type=ctype)
-            body = resp.read(MAX_METADATA_BYTES + 1)
-            if len(body) > MAX_METADATA_BYTES:
-                return Fetched(url, resp.status, error="document too large", content_type=ctype)
-            data = None
-            if body.strip():
-                try:
-                    data = json.loads(body)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    data = None
-            return Fetched(url, resp.status, data, content_type=ctype)
+                               content_type=ctype, headers=hdrs)
+            body = resp.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                return Fetched(url, resp.status, error="document too large", content_type=ctype, headers=hdrs)
+            return Fetched(url, resp.status, content_type=ctype, headers=hdrs, body=body)
         finally:
             resp.release_conn()
 

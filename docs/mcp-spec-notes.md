@@ -149,8 +149,9 @@ and the two transport pages:
   - The recommended location is `<streamable-http-url>/server-card`.
   - The only well-known path defined is `/.well-known/ai-catalog.json`, an
     AI Catalog that may link to or embed cards.
-  - Cards give identity, endpoints and `supportedProtocolVersions`; they
-    do not list tools.
+  - Cards give identity and `remotes[]`; each remote has its transport,
+    URL template, headers, variables and `supportedProtocolVersions`.
+    They do not list tools.
   - When a card and `server/discover` disagree, `server/discover` wins.
 - **There is no official `/.well-known/mcp`.**
   - Earlier versions of these notes cited proposals for it (SEP-1649,
