@@ -281,8 +281,11 @@ def check_card(log: DiagnosticLog, card: Any, *, what: str = "server card", card
         log.violation("server-card-version", f"{what} version {_shown(version)!r} is a range; a card describes "
                       "one version", SCHEMA_REF)
     elif not _SEMVER_RE.fullmatch(version):
-        log.note("server-card-version", f"{what} version {_shown(version)!r} is not semantic versioning, so it "
-                 "may not sort predictably", SCHEMA_REF)
+        # A git tag such as v1.2.3 is the commonest cause; semver.org says the version there is 1.2.3.
+        fix = (f" (drop the leading {version[0]!r}: {_shown(version[1:])!r})"
+               if version[0] in "vV" and _SEMVER_RE.fullmatch(version[1:]) else "")
+        log.note("server-card-version", f"{what} version {_shown(version)!r} is not semantic versioning{fix}, "
+                 "so it may not sort predictably", SCHEMA_REF)
     for key, required in (("description", True), ("title", False)):
         value = card.get(key)
         if key not in card:

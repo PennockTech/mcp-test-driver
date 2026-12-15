@@ -105,6 +105,15 @@ class TestCardChecks:
         log = DiagnosticLog()
         cards.check_card(log, _card(version="2026.12"), card_url=PUBLIC_CARD_URL)
         assert _codes(log) == {"server-card-version"} and not _errors(log)
+        assert "leading" not in next(iter(log)).message
+
+    @pytest.mark.parametrize("version", ["v0.5.3", "V1.0.0-rc.1"])
+    def test_leading_v_names_the_fix(self, version: str) -> None:
+        log = DiagnosticLog()
+        cards.check_card(log, _card(version=version), card_url=PUBLIC_CARD_URL)
+        [finding] = [f for f in log if f.code == "server-card-version"]
+        assert f"(drop the leading {version[0]!r}: {version[1:]!r})" in finding.message
+        assert not _errors(log)
 
     @pytest.mark.parametrize("inp", [
         {"name": "X-Api-Key", "isSecret": True, "value": "sk-live-123"},
