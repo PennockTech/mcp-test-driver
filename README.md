@@ -12,12 +12,24 @@ for everything else.
 ## Installation
 
 mcp-test-driver is on [PyPI](https://pypi.org/project/mcp-test-driver/) and
-needs Python 3.12 or later.
+needs Python 3.12 or later.  It optionally can validate schemas.
+
+#### Minimal, choose
 
 ```sh
 uvx mcp-test-driver <server-command...>   # run without installing
 uv tool install mcp-test-driver           # or install the command
 pipx install mcp-test-driver
+```
+
+#### Schema Validation
+
+Add the `validate` extra to the install.
+(Shown here with `-U` to update to the latest release; harmless on an
+initial install).
+
+```sh
+uv tool install -U 'mcp-test-driver[validate]'
 ```
 
 ## Quick start
@@ -44,6 +56,20 @@ mcp> /help
 ```
 
 **Tab** completes; **F1** shows help for whatever is on the line.
+
+#### OAuth Cache
+
+If you need to login then passing a `--token-cache FILE` to each call is
+laborious.  If you can live with OAuth refresh credentials living in your
+local XDG state, then consider:
+
+```sh
+mkdir -pv ~/.config/mcp-test-driver
+printf '[oauth]\ntoken_cache = true\n' > ~/.config/mcp-test-driver/config.toml
+```
+
+or enable on a per-project basis by writing it to `.mcp-test-driver.toml` and
+adding that to your VCS ignore lists.
 
 ## What it does
 
