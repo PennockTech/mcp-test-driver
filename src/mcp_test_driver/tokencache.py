@@ -14,8 +14,12 @@ between runs.  In order, first answer wins:
      checkout).  The user file alone can set `[config] project_files =
      false`, which skips the project files entirely.
 
-A config file holds no secrets and cannot move the cache, so committing
-one is safe; only the command line names a file.  Otherwise the cache
+A config file holds no secrets and cannot move the cache, so a project
+file committed by accident does no harm; only the command line names a
+file.  Even so, a project file usually should not be committed: whether
+to keep credentials between runs is each user's own choice, not one to
+make for everyone who clones the checkout, and that is why the user file
+can turn project files off.  Otherwise the cache
 lives in $XDG_STATE_HOME/mcp-test-driver/tokens (default
 ~/.local/state/...), a directory of mode 0700 with one file of mode 0600
 per issuer, resource and client.  A file holds the client registration,

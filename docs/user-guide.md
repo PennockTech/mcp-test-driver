@@ -259,11 +259,17 @@ so the next run logs in silently, set `MCP_TEST_DRIVER_TOKEN_CACHE=1` or
 add a config file:
 
 ```toml
-# .mcp-test-driver.toml, in your checkout (safe to commit: no secrets),
-# or ~/.config/mcp-test-driver/config.toml for every project
+# ~/.config/mcp-test-driver/config.toml for every project,
+# or .mcp-test-driver.toml in one checkout
 [oauth]
 token_cache = true
 ```
+
+A project `.mcp-test-driver.toml` holds no secrets, so committing one by
+accident does no harm, but it usually belongs in your ignore list rather
+than in git.  Keeping credentials between runs is each user's own choice,
+and a committed file would make it for everyone who clones the checkout;
+that is why your own config file can ignore project files (below).
 
 Settings layer: your own `~/.config/mcp-test-driver/config.toml` is read
 first, then each `.mcp-test-driver.toml` from the checkout's root down to
