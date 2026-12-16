@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 from pathlib import Path
@@ -164,3 +165,56 @@ class TestEndToEnd:
     def test_era_stateless_against_handshake_server_fails(self, fake_stdio) -> None:  # noqa: ANN001
         r = _run(["--no-trace", "--era", "stateless", "--probe-timeout", "1", *fake_stdio({"tools": SAMPLE_TOOLS})])
         assert r.returncode == 1 and "stateless" in r.stderr
+
+
+class TestTokenCacheFlags:
+    def _args(self, *argv: str) -> argparse.Namespace:
+        return cli.build_parser().parse_args(cli._normalise_argv([*argv, "https://example.com/mcp"]))
+
+    def test_off_unless_asked(self) -> None:
+        assert cli.token_cache(self._args()) is None
+
+    def test_file_flag_overrides_settings(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mcp_test_driver.tokencache import FileCache
+
+        monkeypatch.setenv("MCP_TEST_DRIVER_TOKEN_CACHE", "1")
+        got = cli.token_cache(self._args("--token-cache", str(tmp_path / "t.json")))
+        assert isinstance(got, FileCache) and got.location == tmp_path / "t.json"
+
+    def test_contradiction(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="contradict"):
+            cli.token_cache(self._args("--token-cache", str(tmp_path / "t.json"), "--no-token-cache"))
+
+    def test_directory_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="names a file"):
+            cli.token_cache(self._args("--token-cache", str(tmp_path)))
+
+    def test_env_turns_on_default_dir_and_conformance_turns_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mcp_test_driver.tokencache import DirCache, default_dir
+
+        monkeypatch.setenv("MCP_TEST_DRIVER_TOKEN_CACHE", "1")
+        got = cli.token_cache(self._args())
+        assert isinstance(got, DirCache) and got.location == default_dir()
+        assert cli.token_cache(self._args("--conformance-client")) is None
+
+    def test_oauth_forget(self, tmp_path: Path) -> None:
+        from mcp_test_driver.tokencache import DirCache, Entry, FileCache, default_dir
+
+        def fill(cache: DirCache | FileCache) -> None:
+            for host in ("a", "b"):
+                cache.save(Entry(issuer="https://as", resource=f"https://{host}.example/mcp",
+                                 client={"client_id": "c"}, token_endpoint=None, refresh_token="r"))
+
+        f = FileCache(tmp_path / "t.json")
+        fill(f)
+        r = _run(["--token-cache", str(f.location), "--oauth-forget", "https://a.example/mcp"])
+        assert r.returncode == 0 and "Deleted 1 " in r.stderr and len(f.entries()) == 1
+        r = _run(["--token-cache", str(f.location), "--oauth-forget"])
+        assert r.returncode == 0 and "Deleted 1 " in r.stderr and not f.location.exists()
+        d = DirCache(default_dir())
+        fill(d)
+        r = _run(["--oauth-forget"])
+        assert r.returncode == 0 and "Deleted 2 " in r.stderr and not d.location.exists()
+        r = _run(["--oauth-forget"])
+        assert r.returncode == 0 and "No cached OAuth credentials" in r.stderr
+        assert _run(["--oauth-forget", "some-command"]).returncode == 1

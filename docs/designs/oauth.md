@@ -55,9 +55,12 @@ redirect URIs are fixed:
 
 ## Tokens
 
-In memory by default.  `--token-cache PATH` persists them, keyed by
-server and recording the issuer, so a changed authorization server means
-a new registration (2026-07-28).
+In memory by default.  The opt-in cache (`tokencache.py`, whose
+docstring has the settings and layout) keeps the registration and refresh
+token per issuer, resource and client, never an access token.  A cached
+issuer that differs from the one discovered means a new registration
+(2026-07-28).  Rules and reasons:
+[decision 0019](../decisions/0019-token-cache-opt-in.md).
 
 ## Testing
 

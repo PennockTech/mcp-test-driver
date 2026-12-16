@@ -11,7 +11,7 @@ A module's own docstring is its design.  These cover what spans modules.
 | [designs/architecture.md](designs/architecture.md) | anything, if you don't know which module owns it |
 | [designs/negotiation.md](designs/negotiation.md) | `negotiate.py`, `versions.py`, wire framing in `protocol.py` or `transport/` |
 | [designs/security.md](designs/security.md) | anything that prints, parses or fetches what a server supplied |
-| [designs/oauth.md](designs/oauth.md) | `oauth.py`, `auth_diag.py`, `site/oauth/client.json` |
+| [designs/oauth.md](designs/oauth.md) | `oauth.py`, `tokencache.py`, `auth_diag.py`, `site/oauth/client.json` |
 
 ## Decisions: why, and what not to undo
 
@@ -38,6 +38,7 @@ new decision supersedes one.
 | [0016](decisions/0016-era-names.md) | Eras are `handshake` and `stateless`, the transport is HTTP+SSE: names say how a thing works, never how old it is. |
 | [0017](decisions/0017-icons-saved-never-rendered.md) | Icons are linted and saved (same origin only), never rendered; saved files are new files with silent, cleaned provenance attributes. |
 | [0018](decisions/0018-dns-pinning.md) | Each hostname is resolved once per session and pinned to the first address that connects; only `/reconnect resolve` re-resolves. |
+| [0019](decisions/0019-token-cache-opt-in.md) | The OAuth token cache is opt-in (flag, env or config), lives in `$XDG_STATE_HOME`, and holds refresh tokens only, in 0600 files. |
 
 Record a new decision when a change sets a rule that later work must
 respect, or reverses one above: copy

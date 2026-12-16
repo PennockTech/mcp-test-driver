@@ -70,9 +70,12 @@ Assume the server is hostile.  Tests for these defences are in
   (RFC 9728 §3.3); every authorization and token request carries the
   RFC 8707 `resource` indicator.
 - Tokens are never traced; `/auth status` shows only their first
-  characters.  The token cache is written mode 0600 and ignored, with a
-  warning, if group- or world-readable.  Entries are keyed by server and
-  record the issuer.
+  characters.  The opt-in token cache keeps refresh tokens only, in
+  files of mode 0600 (under a 0700 directory in `$XDG_STATE_HOME`, or
+  the one `--token-cache` file); a file
+  or directory that others can read, another user owns, or a symlink
+  reaches is ignored with a warning
+  ([decision 0019](../decisions/0019-token-cache-opt-in.md)).
 - The authorization URL is printed, sanitized; a browser opens only with
   `--browser`.
 

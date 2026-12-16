@@ -250,8 +250,37 @@ driver follows the MCP authorization spec and retries with the new token.
 
 Other flows: `--auth-flow client-credentials` (machine to machine) and
 `--auth-flow device` (headless machines, when the server offers it).
-`--token-cache PATH` keeps credentials between runs, mode 0600.  `/auth
-status`, `/auth refresh` and `/auth logout` manage the session.
+`/auth status`, `/auth refresh` and `/auth logout` manage the session.
+
+### Staying logged in between runs
+
+Nothing is kept between runs unless you ask.  To keep the refresh token,
+so the next run logs in silently, set `MCP_TEST_DRIVER_TOKEN_CACHE=1` or
+add a config file:
+
+```toml
+# .mcp-test-driver.toml, in your checkout (safe to commit: no secrets),
+# or ~/.config/mcp-test-driver/config.toml for every project
+[oauth]
+token_cache = true
+```
+
+Settings layer: your own `~/.config/mcp-test-driver/config.toml` is read
+first, then each `.mcp-test-driver.toml` from the checkout's root down to
+the current directory, and a nearer file overrides.  To ignore project
+files altogether, put `[config]` `project_files = false` in your own
+file; a project file cannot turn that back on.
+
+Tokens go in `~/.local/state/mcp-test-driver/tokens/` (or under
+`$XDG_STATE_HOME`), readable only by you; never next to the config.  A
+run that uses one says so on stderr.  `--oauth-forget URL` deletes one
+server's credentials and `--oauth-forget` alone deletes them all;
+`--no-token-cache` or `MCP_TEST_DRIVER_TOKEN_CACHE=0` turns the cache off
+for one run, for example in a test harness.
+
+`--token-cache FILE` overrides all of this and keeps credentials in that
+one file (mode 0600).  A harness running several tests at once can give
+each its own file, seeded by copying one from an earlier login.
 
 Anything unusual becomes a finding.  The driver refuses to continue only
 where continuing would leak credentials: metadata naming a different

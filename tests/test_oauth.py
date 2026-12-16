@@ -18,6 +18,7 @@ from mcp_test_driver.negotiate import ConnectOptions, connect
 from mcp_test_driver.oauth import CIMD_CLIENT_ID, OAuthClient, OAuthError, OAuthOptions, pkce_pair
 from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.repl import Repl
+from mcp_test_driver.tokencache import DirCache, FileCache
 from mcp_test_driver.transport import AuthRequiredError, HttpTransport
 from tests.conftest import SAMPLE_TOOLS
 
@@ -180,27 +181,170 @@ class TestOtherFlows:
 
 
 class TestCache:
-    def test_tokens_cached_and_reused(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
-        cache = tmp_path / "tokens.json"
+    @staticmethod
+    def _files(cache: Path) -> list[Path]:
+        return sorted(cache.glob("*.json"))
+
+    def test_refresh_token_cached_and_reused(self, fake_http, tmp_path: Path,
+                                             capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, _ = _session(srv, token_cache=cache)
+        s, _ = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
-        assert stat.S_IMODE(cache.stat().st_mode) == 0o600
-        assert srv.url in json.loads(cache.read_text())
+        assert stat.S_IMODE(cache.stat().st_mode) == 0o700
+        [f] = self._files(cache)
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+        saved = json.loads(f.read_text())
+        assert saved["resource"] == srv.url and saved["issuer"] and saved["refresh_token"].startswith("ref-")
+        assert "tok-" not in f.read_text()  # never an access token
         s.transport.close()
-        s2, client2 = _session(srv, token_cache=cache)
-        assert client2.tokens is not None
+        capsys.readouterr()
+        s2, client2 = _session(srv, token_cache=DirCache(cache))
+        assert client2.tokens is not None and client2.tokens.access_token == ""
         connect(s2, ConnectOptions(era="handshake"))
         assert len(_log(srv, "authorize")) == 1  # no second login
+        assert _log(srv, "token")[-1]["grant_type"] == "refresh_token"
+        err = capsys.readouterr().err
+        assert err.count("Using the cached OAuth refresh token") == 1 and str(f) in err
+        # The refreshed token replaced the old one in the same file.
+        assert self._files(cache) == [f] and json.loads(f.read_text())["refresh_token"] != saved["refresh_token"]
         s2.transport.close()
 
-    def test_world_readable_cache_ignored(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
-        cache = tmp_path / "tokens.json"
-        cache.write_text("{}")
-        os.chmod(cache, 0o644)
+    def test_no_cache_by_default(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        _, client = _session(srv, token_cache=cache)
+        s, client = _session(srv)
+        connect(s, ConnectOptions(era="handshake"))
+        assert client.cache is None
+        assert not any(Path(os.environ["XDG_STATE_HOME"]).parent.rglob("*.json"))
+        s.transport.close()
+
+    def test_rejected_refresh_token_is_removed_then_login(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, _ = _session(srv, token_cache=DirCache(cache))
+        connect(s, ConnectOptions(era="handshake"))
+        s.transport.close()
+        srv.auth.refresh.clear()  # the AS forgets every refresh token
+        s2, client2 = _session(srv, token_cache=DirCache(cache))
+        connect(s2, ConnectOptions(era="handshake"))
+        assert s2.state.initialized and len(_log(srv, "authorize")) == 2
+        [f] = self._files(cache)
+        assert json.loads(f.read_text())["refresh_token"] == client2.tokens.refresh_token
+        s2.transport.close()
+
+    def test_other_client_not_reused(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, _ = _session(srv, token_cache=DirCache(cache))
+        connect(s, ConnectOptions(era="handshake"))
+        s.transport.close()
+        _, other = _session(srv, token_cache=DirCache(cache), client_id="someone-else")
+        assert other.tokens is None
+
+    def test_preregistered_secret_never_written(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
+        srv = fake_http({**SCEN, "oauth": {"clients": {"conf": "s3cret"}}})
+        s, _ = _session(srv, token_cache=DirCache(cache), client_id="conf", client_secret="s3cret")
+        connect(s, ConnectOptions(era="handshake"))
+        [f] = self._files(cache)
+        assert "s3cret" not in f.read_text()
+        s.transport.close()
+        s2, client2 = _session(srv, token_cache=DirCache(cache), client_id="conf", client_secret="s3cret")
+        assert client2.registration is not None and client2.registration.client_secret == "s3cret"
+        connect(s2, ConnectOptions(era="handshake"))
+        assert len(_log(srv, "authorize")) == 1
+        s2.transport.close()
+
+    @pytest.mark.parametrize("mode", [0o644, 0o640, 0o604])
+    def test_loose_file_ignored(self, fake_http, tmp_path: Path, mode: int,
+                                capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, _ = _session(srv, token_cache=DirCache(cache))
+        connect(s, ConnectOptions(era="handshake"))
+        s.transport.close()
+        [f] = self._files(cache)
+        os.chmod(f, mode)
+        _, client = _session(srv, token_cache=DirCache(cache))
         assert client.tokens is None
+        assert "is open to others" in capsys.readouterr().err
+
+    def test_loose_directory_ignored(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, _ = _session(srv, token_cache=DirCache(cache))
+        connect(s, ConnectOptions(era="handshake"))
+        s.transport.close()
+        os.chmod(cache, 0o755)
+        _, client = _session(srv, token_cache=DirCache(cache))
+        assert client.tokens is None
+
+    def test_symlinked_file_ignored(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, _ = _session(srv, token_cache=DirCache(cache))
+        connect(s, ConnectOptions(era="handshake"))
+        s.transport.close()
+        [f] = self._files(cache)
+        real = tmp_path / "elsewhere.json"
+        f.rename(real)
+        f.symlink_to(real)
+        _, client = _session(srv, token_cache=DirCache(cache))
+        assert client.tokens is None
+
+    def test_logout_deletes_the_file(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        cache = tmp_path / "tokens"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, client = _session(srv, token_cache=DirCache(cache))
+        connect(s, ConnectOptions(era="handshake"))
+        assert self._files(cache)
+        client.logout()
+        assert not self._files(cache)
+        s.transport.close()
+
+
+class TestCacheFile:
+    def test_one_file_per_run_reused(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        files = [tmp_path / f"run{i}.json" for i in range(2)]
+        for f in files:
+            s, _ = _session(srv, token_cache=FileCache(f))
+            connect(s, ConnectOptions(era="handshake"))
+            s.transport.close()
+            assert stat.S_IMODE(f.stat().st_mode) == 0o600
+            assert "tok-" not in f.read_text()
+        assert len(_log(srv, "authorize")) == 2
+        seeded = tmp_path / "seeded.json"
+        seeded.write_bytes(files[0].read_bytes())
+        os.chmod(seeded, 0o600)
+        s, client = _session(srv, token_cache=FileCache(seeded))
+        connect(s, ConnectOptions(era="handshake"))
+        assert len(_log(srv, "authorize")) == 2 and _log(srv, "token")[-1]["grant_type"] == "refresh_token"
+        assert "token cache: " + str(seeded) in "\n".join(client.status_lines())
+        s.transport.close()
+
+    def test_older_format_replaced_not_read(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        f = tmp_path / "tokens.json"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        f.write_text(json.dumps({srv.url: {"issuer": "x", "registration": {}, "tokens": {"access_token": "old"}}}))
+        os.chmod(f, 0o600)
+        s, client = _session(srv, token_cache=FileCache(f))
+        assert client.tokens is None
+        connect(s, ConnectOptions(era="handshake"))
+        assert json.loads(f.read_text())["version"] == 1 and "old" not in f.read_text()
+        s.transport.close()
+
+    def test_foreign_file_never_overwritten(self, fake_http, tmp_path: Path,
+                                            capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
+        f = tmp_path / "package.json"
+        f.write_text('{"name": "precious"}')
+        os.chmod(f, 0o600)
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, _ = _session(srv, token_cache=FileCache(f))
+        connect(s, ConnectOptions(era="handshake"))
+        assert f.read_text() == '{"name": "precious"}'
+        assert "is not an mcp-test-driver token cache" in capsys.readouterr().err
+        s.transport.close()
 
 
 def test_repl_auth_commands(fake_http, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
