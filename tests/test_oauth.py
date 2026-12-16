@@ -18,6 +18,7 @@ from mcp_test_driver.negotiate import ConnectOptions, connect
 from mcp_test_driver.oauth import CIMD_CLIENT_ID, OAuthClient, OAuthError, OAuthOptions, pkce_pair
 from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.repl import Repl
+from mcp_test_driver.tokencache import DirCache, FileCache
 from mcp_test_driver.transport import AuthRequiredError, HttpTransport
 from tests.conftest import SAMPLE_TOOLS
 
@@ -188,7 +189,7 @@ class TestCache:
                                              capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, _ = _session(srv, token_cache=cache)
+        s, _ = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
         assert stat.S_IMODE(cache.stat().st_mode) == 0o700
         [f] = self._files(cache)
@@ -198,7 +199,7 @@ class TestCache:
         assert "tok-" not in f.read_text()  # never an access token
         s.transport.close()
         capsys.readouterr()
-        s2, client2 = _session(srv, token_cache=cache)
+        s2, client2 = _session(srv, token_cache=DirCache(cache))
         assert client2.tokens is not None and client2.tokens.access_token == ""
         connect(s2, ConnectOptions(era="handshake"))
         assert len(_log(srv, "authorize")) == 1  # no second login
@@ -220,11 +221,11 @@ class TestCache:
     def test_rejected_refresh_token_is_removed_then_login(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, _ = _session(srv, token_cache=cache)
+        s, _ = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
         s.transport.close()
         srv.auth.refresh.clear()  # the AS forgets every refresh token
-        s2, client2 = _session(srv, token_cache=cache)
+        s2, client2 = _session(srv, token_cache=DirCache(cache))
         connect(s2, ConnectOptions(era="handshake"))
         assert s2.state.initialized and len(_log(srv, "authorize")) == 2
         [f] = self._files(cache)
@@ -234,21 +235,21 @@ class TestCache:
     def test_other_client_not_reused(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, _ = _session(srv, token_cache=cache)
+        s, _ = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
         s.transport.close()
-        _, other = _session(srv, token_cache=cache, client_id="someone-else")
+        _, other = _session(srv, token_cache=DirCache(cache), client_id="someone-else")
         assert other.tokens is None
 
     def test_preregistered_secret_never_written(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"clients": {"conf": "s3cret"}}})
-        s, _ = _session(srv, token_cache=cache, client_id="conf", client_secret="s3cret")
+        s, _ = _session(srv, token_cache=DirCache(cache), client_id="conf", client_secret="s3cret")
         connect(s, ConnectOptions(era="handshake"))
         [f] = self._files(cache)
         assert "s3cret" not in f.read_text()
         s.transport.close()
-        s2, client2 = _session(srv, token_cache=cache, client_id="conf", client_secret="s3cret")
+        s2, client2 = _session(srv, token_cache=DirCache(cache), client_id="conf", client_secret="s3cret")
         assert client2.registration is not None and client2.registration.client_secret == "s3cret"
         connect(s2, ConnectOptions(era="handshake"))
         assert len(_log(srv, "authorize")) == 1
@@ -259,46 +260,90 @@ class TestCache:
                                 capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, _ = _session(srv, token_cache=cache)
+        s, _ = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
         s.transport.close()
         [f] = self._files(cache)
         os.chmod(f, mode)
-        _, client = _session(srv, token_cache=cache)
+        _, client = _session(srv, token_cache=DirCache(cache))
         assert client.tokens is None
         assert "is open to others" in capsys.readouterr().err
 
     def test_loose_directory_ignored(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, _ = _session(srv, token_cache=cache)
+        s, _ = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
         s.transport.close()
         os.chmod(cache, 0o755)
-        _, client = _session(srv, token_cache=cache)
+        _, client = _session(srv, token_cache=DirCache(cache))
         assert client.tokens is None
 
     def test_symlinked_file_ignored(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, _ = _session(srv, token_cache=cache)
+        s, _ = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
         s.transport.close()
         [f] = self._files(cache)
         real = tmp_path / "elsewhere.json"
         f.rename(real)
         f.symlink_to(real)
-        _, client = _session(srv, token_cache=cache)
+        _, client = _session(srv, token_cache=DirCache(cache))
         assert client.tokens is None
 
     def test_logout_deletes_the_file(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         cache = tmp_path / "tokens"
         srv = fake_http({**SCEN, "oauth": {"cimd": True}})
-        s, client = _session(srv, token_cache=cache)
+        s, client = _session(srv, token_cache=DirCache(cache))
         connect(s, ConnectOptions(era="handshake"))
         assert self._files(cache)
         client.logout()
         assert not self._files(cache)
+        s.transport.close()
+
+
+class TestCacheFile:
+    def test_one_file_per_run_reused(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        files = [tmp_path / f"run{i}.json" for i in range(2)]
+        for f in files:
+            s, _ = _session(srv, token_cache=FileCache(f))
+            connect(s, ConnectOptions(era="handshake"))
+            s.transport.close()
+            assert stat.S_IMODE(f.stat().st_mode) == 0o600
+            assert "tok-" not in f.read_text()
+        assert len(_log(srv, "authorize")) == 2
+        seeded = tmp_path / "seeded.json"
+        seeded.write_bytes(files[0].read_bytes())
+        os.chmod(seeded, 0o600)
+        s, client = _session(srv, token_cache=FileCache(seeded))
+        connect(s, ConnectOptions(era="handshake"))
+        assert len(_log(srv, "authorize")) == 2 and _log(srv, "token")[-1]["grant_type"] == "refresh_token"
+        assert "token cache: " + str(seeded) in "\n".join(client.status_lines())
+        s.transport.close()
+
+    def test_older_format_replaced_not_read(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
+        f = tmp_path / "tokens.json"
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        f.write_text(json.dumps({srv.url: {"issuer": "x", "registration": {}, "tokens": {"access_token": "old"}}}))
+        os.chmod(f, 0o600)
+        s, client = _session(srv, token_cache=FileCache(f))
+        assert client.tokens is None
+        connect(s, ConnectOptions(era="handshake"))
+        assert json.loads(f.read_text())["version"] == 1 and "old" not in f.read_text()
+        s.transport.close()
+
+    def test_foreign_file_never_overwritten(self, fake_http, tmp_path: Path,
+                                            capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
+        f = tmp_path / "package.json"
+        f.write_text('{"name": "precious"}')
+        os.chmod(f, 0o600)
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, _ = _session(srv, token_cache=FileCache(f))
+        connect(s, ConnectOptions(era="handshake"))
+        assert f.read_text() == '{"name": "precious"}'
+        assert "is not an mcp-test-driver token cache" in capsys.readouterr().err
         s.transport.close()
 
 

@@ -16,11 +16,12 @@ from mcp_test_driver.tokencache import (
     CacheConfigError,
     Entry,
     Setting,
-    TokenCache,
+    DirCache,
+    FileCache,
     configured,
     default_dir,
     project_configs,
-    resolve_dir,
+    resolve,
 )
 
 ON = "[oauth]\ntoken_cache = true\n"
@@ -115,26 +116,29 @@ class TestConfigFiles:
             configured(repo)
 
 
+def _dir(c: object) -> Path | None:
+    return c.location if isinstance(c, DirCache) else None
+
+
 class TestResolve:
     @pytest.mark.parametrize("value", ["1", "true", "YES", "on"])
     def test_env_on(self, repo: Path, value: str) -> None:
-        assert resolve_dir(None, False, repo, {**os.environ, ENV_VAR: value}) == default_dir()
+        assert _dir(resolve(None, False, repo, {**os.environ, ENV_VAR: value})) == default_dir()
 
     def test_env_off_beats_config(self, repo: Path) -> None:
         (repo / CONFIG_NAME).write_text(ON)
-        assert resolve_dir(None, False, repo, {**os.environ, ENV_VAR: "0"}) is None
+        assert resolve(None, False, repo, {**os.environ, ENV_VAR: "0"}) is None
 
     def test_env_bad_value(self, repo: Path) -> None:
         with pytest.raises(CacheConfigError, match=ENV_VAR):
-            resolve_dir(None, False, repo, {**os.environ, ENV_VAR: "maybe"})
+            resolve(None, False, repo, {**os.environ, ENV_VAR: "maybe"})
 
     def test_flags_beat_everything(self, repo: Path, tmp_path: Path) -> None:
         (repo / CONFIG_NAME).write_text(ON)
-        env = {**os.environ, ENV_VAR: "1"}
-        assert resolve_dir(None, True, repo, env) is None
+        assert resolve(None, True, repo, {**os.environ, ENV_VAR: "1"}) is None
         (repo / CONFIG_NAME).write_text(OFF)
-        assert resolve_dir("", False, repo, {**os.environ, ENV_VAR: "0"}) == default_dir()
-        assert resolve_dir(str(tmp_path / "c"), False, repo) == tmp_path / "c"
+        got = resolve(str(tmp_path / "c.json"), False, repo, {**os.environ, ENV_VAR: "0"})
+        assert isinstance(got, FileCache) and got.location == tmp_path / "c.json"
 
     def test_xdg_state_home(self, tmp_path: Path) -> None:
         assert default_dir({"XDG_STATE_HOME": str(tmp_path)}) == tmp_path / "mcp-test-driver" / "tokens"
@@ -150,7 +154,7 @@ def _entry(resource: str = "https://a.example/mcp", client: str = "c1", issuer: 
 
 class TestTokenCache:
     def test_one_file_per_issuer_resource_client(self, tmp_path: Path) -> None:
-        cache = TokenCache(tmp_path / "t")
+        cache = DirCache(tmp_path / "t")
         paths = {cache.save(_entry()), cache.save(_entry(client="c2")), cache.save(_entry(issuer="https://b")),
                  cache.save(_entry(resource="https://b.example/mcp")), cache.save(_entry())}
         assert len(paths) == 4
@@ -159,7 +163,7 @@ class TestTokenCache:
         assert all(p is not None and p.name.startswith(("a.example-", "b.example-")) for p in paths)
 
     def test_load_newest_matching(self, tmp_path: Path) -> None:
-        cache = TokenCache(tmp_path / "t")
+        cache = DirCache(tmp_path / "t")
         cache.save(_entry(issuer="https://old", saved_at=1.0))
         cache.save(_entry(issuer="https://new", saved_at=2.0))
         cache.save(_entry(client="c2", saved_at=3.0))
@@ -169,12 +173,12 @@ class TestTokenCache:
         assert cache.load("https://other.example/mcp") is None
 
     def test_no_temporary_files_left(self, tmp_path: Path) -> None:
-        cache = TokenCache(tmp_path / "t")
+        cache = DirCache(tmp_path / "t")
         cache.save(_entry())
         assert [p.name.endswith(".json") for p in (tmp_path / "t").iterdir()] == [True]
 
     def test_foreign_files_ignored(self, tmp_path: Path) -> None:
-        cache = TokenCache(tmp_path / "t")
+        cache = DirCache(tmp_path / "t")
         cache.save(_entry())
         bad = tmp_path / "t" / "junk.json"
         bad.write_text("{not json")
@@ -182,19 +186,50 @@ class TestTokenCache:
         assert cache.load("https://a.example/mcp") is not None
 
     def test_forget_one_resource(self, tmp_path: Path) -> None:
-        cache = TokenCache(tmp_path / "t")
+        cache = DirCache(tmp_path / "t")
         cache.save(_entry())
         keep = cache.save(_entry(resource="https://b.example/mcp"))
-        assert len(cache.forget("https://a.example/mcp")) == 1
+        assert cache.forget("https://a.example/mcp") == 1
         assert keep is not None and keep.exists()
 
     def test_forget_everything(self, tmp_path: Path) -> None:
-        cache = TokenCache(tmp_path / "t")
+        cache = DirCache(tmp_path / "t")
         cache.save(_entry())
         cache.save(_entry(client="c2"))
         (tmp_path / "t" / ".stale.json.abcd.tmp").write_text("x")
-        assert len(cache.forget()) == 3
+        assert cache.forget() == 3
         assert not (tmp_path / "t").exists()
 
     def test_forget_missing_dir(self, tmp_path: Path) -> None:
-        assert TokenCache(tmp_path / "none").forget() == []
+        assert DirCache(tmp_path / "none").forget() == 0
+
+
+class TestFileCache:
+    def test_entries_share_one_file(self, tmp_path: Path) -> None:
+        cache = FileCache(tmp_path / "c.json")
+        cache.save(_entry())
+        cache.save(_entry(client="c2", saved_at=2.0))
+        cache.save(_entry(resource="https://b.example/mcp"))
+        assert stat.S_IMODE((tmp_path / "c.json").stat().st_mode) == 0o600
+        assert len(cache.entries()) == 3
+        got = cache.load("https://a.example/mcp")
+        assert got is not None and got.client["client_id"] == "c2"
+        assert [p.name for p in tmp_path.iterdir()] == ["c.json"]
+
+    def test_delete_and_forget(self, tmp_path: Path) -> None:
+        cache = FileCache(tmp_path / "c.json")
+        e = _entry()
+        cache.save(e)
+        cache.save(_entry(resource="https://b.example/mcp"))
+        cache.delete(e.key)
+        assert len(cache.entries()) == 1
+        cache.save(e)
+        assert cache.forget("https://a.example/mcp") == 1 and len(cache.entries()) == 1
+        assert cache.forget() == 1 and not (tmp_path / "c.json").exists()
+
+    def test_loose_file_ignored_and_kept(self, tmp_path: Path) -> None:
+        cache = FileCache(tmp_path / "c.json")
+        cache.save(_entry())
+        os.chmod(tmp_path / "c.json", 0o644)
+        assert cache.entries() == []
+        assert cache.save(_entry(client="c2")) is None

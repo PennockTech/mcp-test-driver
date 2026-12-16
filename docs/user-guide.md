@@ -255,8 +255,8 @@ Other flows: `--auth-flow client-credentials` (machine to machine) and
 ### Staying logged in between runs
 
 Nothing is kept between runs unless you ask.  To keep the refresh token,
-so the next run logs in silently, either pass `--token-cache`, set
-`MCP_TEST_DRIVER_TOKEN_CACHE=1`, or add a config file:
+so the next run logs in silently, set `MCP_TEST_DRIVER_TOKEN_CACHE=1` or
+add a config file:
 
 ```toml
 # .mcp-test-driver.toml, in your checkout (safe to commit: no secrets),
@@ -277,6 +277,10 @@ run that uses one says so on stderr.  `--oauth-forget URL` deletes one
 server's credentials and `--oauth-forget` alone deletes them all;
 `--no-token-cache` or `MCP_TEST_DRIVER_TOKEN_CACHE=0` turns the cache off
 for one run, for example in a test harness.
+
+`--token-cache FILE` overrides all of this and keeps credentials in that
+one file (mode 0600).  A harness running several tests at once can give
+each its own file, seeded by copying one from an earlier login.
 
 Anything unusual becomes a finding.  The driver refuses to continue only
 where continuing would leak credentials: metadata naming a different

@@ -5,7 +5,7 @@
 Off unless something asks for it, so test harnesses see no state carried
 between runs.  In order, first answer wins:
 
-  1. --no-token-cache, or --token-cache[=DIR]
+  1. --no-token-cache, or --token-cache FILE (that file and nowhere else)
   2. $MCP_TEST_DRIVER_TOKEN_CACHE (1/0, true/false, yes/no, on/off)
   3. `[oauth] token_cache` in the config files, read in layers, later
      ones overriding: $XDG_CONFIG_HOME/mcp-test-driver/config.toml, then
@@ -15,7 +15,7 @@ between runs.  In order, first answer wins:
      false`, which skips the project files entirely.
 
 A config file holds no secrets and cannot move the cache, so committing
-one is safe.  The cache lives in $XDG_STATE_HOME/mcp-test-driver/tokens
+one is safe; only the command line names a file.  Otherwise the cache lives in $XDG_STATE_HOME/mcp-test-driver/tokens
 (default ~/.local/state/...), a directory of mode 0700 with one file of
 mode 0600 per issuer, resource and client.  A file holds the client
 registration, the token endpoint and the refresh token; never an access
@@ -144,21 +144,24 @@ def configured(cwd: Path | None = None, env: Mapping[str, str] = os.environ) -> 
     return setting
 
 
-def resolve_dir(flag: str | None, disable: bool, cwd: Path | None = None,
-                env: Mapping[str, str] = os.environ) -> Path | None:
-    """The cache directory to use, or None for no cache.
-
-    `flag` is --token-cache's value: None when absent, "" for the default
-    directory.
-    """
+def resolve(flag: str | None, disable: bool, cwd: Path | None = None,
+            env: Mapping[str, str] = os.environ) -> TokenCache | None:
+    """The cache to use, or None.  `flag` is --token-cache's FILE, if given."""
     if disable:
         return None
     if flag is not None:
-        return Path(flag).expanduser() if flag else default_dir(env)
-    return default_dir(env) if configured(cwd, env).enabled else None
+        return FileCache(Path(flag).expanduser())
+    return DirCache(default_dir(env)) if configured(cwd, env).enabled else None
 
 
 # ── the cache itself ───────────────────────────────────────────────────
+
+
+def entry_key(issuer: str, resource: str, client_id: str) -> str:
+    """One name per issuer, resource and client: a file name in a DirCache."""
+    digest = hashlib.sha256("\n".join((issuer, resource, client_id)).encode()).hexdigest()[:20]
+    host = re.sub(r"[^A-Za-z0-9.-]+", "_", urlsplit(resource).hostname or "server")[:64]
+    return f"{host}-{digest}.json"
 
 
 @dataclass
@@ -170,7 +173,12 @@ class Entry:
     refresh_token: str
     scope: str | None = None
     saved_at: float = field(default_factory=time.time)
+    # Where it was read from or written to, for messages.
     path: Path | None = None
+
+    @property
+    def key(self) -> str:
+        return entry_key(self.issuer, self.resource, str(self.client["client_id"]))
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -210,11 +218,24 @@ def _ours(st: os.stat_result) -> bool:
     return not hasattr(os, "getuid") or st.st_uid == os.getuid()
 
 
-class TokenCache:
-    """One directory of credential files, checked on every read and write."""
+def _write_atomically(path: Path, data: dict[str, Any]) -> None:
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
-    def __init__(self, directory: Path) -> None:
-        self.dir = directory
+
+class TokenCache:
+    """Refresh-token storage, checked on every read and write."""
+
+    def __init__(self, location: Path) -> None:
+        self.location = location
         self._warned: set[Path] = set()
 
     def _warn(self, path: Path, why: str) -> None:
@@ -233,91 +254,93 @@ class TokenCache:
             return False
         return True
 
-    def _dir_ok(self) -> bool:
-        try:
-            st = os.lstat(self.dir)
-        except FileNotFoundError:
-            return False
-        if not stat.S_ISDIR(st.st_mode):
-            self._warn(self.dir, "is not a directory")
-            return False
-        return self._safe(self.dir, st, "dir")
-
-    @staticmethod
-    def filename(issuer: str, resource: str, client_id: str) -> str:
-        digest = hashlib.sha256("\n".join((issuer, resource, client_id)).encode()).hexdigest()[:20]
-        host = re.sub(r"[^A-Za-z0-9.-]+", "_", urlsplit(resource).hostname or "server")[:64]
-        return f"{host}-{digest}.json"
-
-    def _files(self) -> list[Path]:
-        try:
-            return sorted(p for p in self.dir.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
-        except OSError:
-            return []
-
-    def _read(self, path: Path) -> Entry | None:
-        """An entry, if the file is a regular file only we can read."""
+    def _read_json(self, path: Path) -> Any:
+        """Parsed JSON, if the file is a regular file only we can read; else None."""
         try:
             fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        except OSError:
+        except OSError as e:
+            if path.is_symlink():
+                self._warn(path, "is a symbolic link")
+            elif path.exists():
+                self._warn(path, f"cannot be read ({e.strerror})")
             return None
         with os.fdopen(fd) as f:
             st = os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode) or not self._safe(path, st, "file"):
                 return None
             try:
-                return Entry.from_json(json.load(f), path)
+                return json.load(f)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 return None
 
+    def entries(self) -> list[Entry]:
+        raise NotImplementedError
+
     def load(self, resource: str, client_id: str | None = None) -> Entry | None:
         """The newest entry for this resource (and client, if one is required)."""
-        if not self._dir_ok():
-            return None
-        found = [e for p in self._files() if (e := self._read(p)) is not None and e.resource == resource
+        found = [e for e in self.entries() if e.resource == resource
                  and (client_id is None or e.client.get("client_id") == client_id)]
         return max(found, key=lambda e: e.saved_at, default=None)
 
     def save(self, entry: Entry) -> Path | None:
-        if not self.dir.exists():
-            self.dir.parent.mkdir(parents=True, exist_ok=True)
+        raise NotImplementedError
+
+    def delete(self, key: str) -> None:
+        raise NotImplementedError
+
+    def forget(self, resource: str | None = None) -> int:
+        """Delete every entry, or every entry for one resource; how many went."""
+        raise NotImplementedError
+
+
+class DirCache(TokenCache):
+    """A 0700 directory with one 0600 file per issuer, resource and client: the default."""
+
+    def _dir_ok(self) -> bool:
+        try:
+            st = os.lstat(self.location)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISDIR(st.st_mode):
+            self._warn(self.location, "is not a directory")
+            return False
+        return self._safe(self.location, st, "dir")
+
+    def _files(self) -> list[Path]:
+        try:
+            return sorted(p for p in self.location.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
+        except OSError:
+            return []
+
+    def entries(self) -> list[Entry]:
+        if not self._dir_ok():
+            return []
+        return [e for p in self._files() if (e := Entry.from_json(self._read_json(p), p)) is not None]
+
+    def save(self, entry: Entry) -> Path | None:
+        if not self.location.exists():
+            self.location.parent.mkdir(parents=True, exist_ok=True)
             try:
-                self.dir.mkdir(mode=0o700)
+                self.location.mkdir(mode=0o700)
             except FileExistsError:
                 pass
         if not self._dir_ok():
             return None
-        path = self.dir / self.filename(entry.issuer, entry.resource, str(entry.client["client_id"]))
-        tmp = self.dir / f".{path.name}.{secrets.token_hex(4)}.tmp"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(tmp, flags, 0o600)
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(entry.to_json(), f, indent=2)
-            os.replace(tmp, path)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        path = self.location / entry.key
+        _write_atomically(path, entry.to_json())
         entry.path = path
         return path
 
-    def delete(self, path: Path) -> None:
-        if path.parent == self.dir:
-            path.unlink(missing_ok=True)
+    def delete(self, key: str) -> None:
+        (self.location / key).unlink(missing_ok=True)
 
-    def forget(self, resource: str | None = None) -> list[Path]:
-        """Delete every entry, or every entry for one resource; the paths deleted.
-
-        Permissions are not checked: removing a file is safe whoever could
-        read it.  Leftover temporary files go too.
-        """
-        gone = []
+    def forget(self, resource: str | None = None) -> int:
+        """Permissions are not checked: removing a file is safe whoever could read it."""
+        gone = 0
         candidates = self._files()
-        if resource is None and self.dir.is_dir():
-            candidates += sorted(p for p in self.dir.glob(".*.tmp"))
+        if resource is None and self.location.is_dir():
+            candidates += sorted(self.location.glob(".*.tmp"))
         for p in candidates:
-            if not p.is_file() and not p.is_symlink():
-                continue
             if resource is not None:
                 try:
                     data = json.loads(p.read_text())
@@ -326,10 +349,68 @@ class TokenCache:
                 if not isinstance(data, dict) or data.get("resource") != resource:
                     continue
             p.unlink(missing_ok=True)
-            gone.append(p)
+            gone += 1
         if resource is None:
             try:
-                self.dir.rmdir()
+                self.location.rmdir()
             except OSError:
                 pass
         return gone
+
+
+class FileCache(TokenCache):
+    """One 0600 file holding every entry, keyed as a DirCache names its files.
+
+    For --token-cache FILE: a harness can seed one file per run.  A file
+    in neither this format nor the older one (keyed by server URL, which
+    held access tokens) is never overwritten.
+    """
+
+    def _document(self) -> tuple[dict[str, Any], bool]:
+        """(entries by key, whether we may write the file)."""
+        if not self.location.exists() and not self.location.is_symlink():
+            return {}, True
+        data = self._read_json(self.location)
+        if isinstance(data, dict) and data.get("version") == FORMAT_VERSION \
+                and isinstance(data.get("entries"), dict):
+            return data["entries"], True
+        if isinstance(data, dict) and data.get("version") is None and all(
+                isinstance(v, dict) and {"tokens", "registration"} & set(v) for v in data.values()):
+            return {}, True  # the older format: replaced, never read
+        if data is not None:
+            self._warn(self.location, "is not an mcp-test-driver token cache")
+        return {}, False
+
+    def entries(self) -> list[Entry]:
+        raw, _ = self._document()
+        return [e for v in raw.values() if (e := Entry.from_json(v, self.location)) is not None]
+
+    def _write(self, raw: dict[str, Any]) -> None:
+        _write_atomically(self.location, {"version": FORMAT_VERSION, "entries": raw})
+
+    def save(self, entry: Entry) -> Path | None:
+        raw, writable = self._document()
+        if not writable:
+            return None
+        raw[entry.key] = entry.to_json()
+        self._write(raw)
+        entry.path = self.location
+        return self.location
+
+    def delete(self, key: str) -> None:
+        raw, writable = self._document()
+        if writable and raw.pop(key, None) is not None:
+            self._write(raw)
+
+    def forget(self, resource: str | None = None) -> int:
+        raw, writable = self._document()
+        if not writable:
+            return 0
+        if resource is None:
+            if self.location.exists():
+                self.location.unlink()
+            return len(raw)
+        keep = {k: v for k, v in raw.items() if not (isinstance(v, dict) and v.get("resource") == resource)}
+        if len(keep) != len(raw):
+            self._write(keep)
+        return len(raw) - len(keep)

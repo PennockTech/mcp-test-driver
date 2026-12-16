@@ -6,15 +6,15 @@ Status: Accepted (2026-12-16)
 
 Logging in on every run is tedious, but the driver also runs inside test
 harnesses, where state carried between runs hides bugs, and a secret left
-somewhere unexpected outlives the test.  A single `--token-cache PATH`
-file also kept access tokens, and every caller had to pass the flag.
+somewhere unexpected outlives the test.  The existing `--token-cache PATH`
+file kept access tokens, and every caller had to pass the flag.
 OS keyrings were rejected: on Linux they are often absent or unlocked
 for every process.
 
 ## Decision
 
 - The cache is off unless asked for.  First answer wins:
-  `--no-token-cache` / `--token-cache[=DIR]`, then
+  `--no-token-cache` / `--token-cache FILE`, then
   `$MCP_TEST_DRIVER_TOKEN_CACHE`, then `[oauth] token_cache` from the
   config files, layered: `$XDG_CONFIG_HOME/mcp-test-driver/config.toml`
   first, then each `.mcp-test-driver.toml` from the git root down to the
@@ -24,8 +24,11 @@ for every process.
   cache.
 - Config files hold no secrets and cannot choose the cache location, so a
   committed config cannot steer credentials into a checkout.  Only the
-  command line can pick another directory.
-- Credentials live in `$XDG_STATE_HOME/mcp-test-driver/tokens/` (mode
+  command line can name another place: `--token-cache FILE` uses that one
+  file (mode 0600, entries keyed as below) and nothing else, so parallel
+  harness runs can each have their own seeded file.  A file that is not
+  ours is never overwritten; the older format is replaced, not read.
+- Otherwise credentials live in `$XDG_STATE_HOME/mcp-test-driver/tokens/` (mode
   0700), one file (mode 0600) per issuer, resource and client.  State, not
   config: people sync and commit `~/.config`.
 - A file holds the client registration, token endpoint and refresh token.
@@ -40,9 +43,9 @@ for every process.
 
 ## Consequences
 
-- `--token-cache PATH` (a file) is gone; a path naming a file is refused
-  with a message.  `--token-cache` alone takes no value word, like
-  `--roots`.
+- `--token-cache FILE` keeps its meaning; files it wrote before hold
+  access tokens and are replaced on the next save, so that run logs in
+  once more.
 - Harnesses that set nothing behave exactly as before; one that runs in a
   checkout whose config turns caching on sets
   `MCP_TEST_DRIVER_TOKEN_CACHE=0` or passes `--no-token-cache`.

@@ -71,7 +71,8 @@ Assume the server is hostile.  Tests for these defences are in
   RFC 8707 `resource` indicator.
 - Tokens are never traced; `/auth status` shows only their first
   characters.  The opt-in token cache keeps refresh tokens only, in
-  files of mode 0600 under a 0700 directory in `$XDG_STATE_HOME`; a file
+  files of mode 0600 (under a 0700 directory in `$XDG_STATE_HOME`, or
+  the one `--token-cache` file); a file
   or directory that others can read, another user owns, or a symlink
   reaches is ignored with a warning
   ([decision 0019](../decisions/0019-token-cache-opt-in.md)).

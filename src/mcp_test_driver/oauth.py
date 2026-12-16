@@ -96,8 +96,8 @@ class OAuthOptions:
     default_cimd_url: str = CIMD_CLIENT_ID
     callback_port: int | None = None
     browser: bool = False
-    # The cache directory (see tokencache.py), or None for memory only.
-    token_cache: Path | None = None
+    # See tokencache.py; None keeps credentials in memory only.
+    token_cache: TokenCache | None = None
     scopes: list[str] | None = None
 
 
@@ -229,7 +229,9 @@ class OAuthClient:
         # The issuer our registration belongs to: re-register if it changes.
         self.registration_issuer: str | None = None
         self._cached_token_endpoint: str | None = None
-        self.cache = TokenCache(options.token_cache) if options.token_cache else None
+        self.cache = options.token_cache
+        # The entry we last read or wrote, to replace or delete it.
+        self._cache_key: str | None = None
         self._cache_path: Path | None = None
         # Set while the tokens are a refresh token read from disk and not yet used.
         self._from_cache = False
@@ -359,7 +361,7 @@ class OAuthClient:
         else:
             lines.append("access token: none yet (the cached refresh token will mint one)")
         if self.cache is not None:
-            lines.append(f"token cache: {self._cache_path or self.cache.dir}")
+            lines.append(f"token cache: {self._cache_path or self.cache.location}")
         return lines
 
     # ── safety checks ──────────────────────────────────────────────────
@@ -618,33 +620,37 @@ class OAuthClient:
         # No access token: expires_at 0 makes the first request refresh.
         self.tokens = TokenSet(access_token="", refresh_token=entry.refresh_token, expires_at=0.0,
                                scope=entry.scope, issuer=entry.issuer, resource=self.resource)
-        self._cache_path = entry.path
+        self._cache_key, self._cache_path = entry.key, entry.path
         self._from_cache = True
 
     def _save_cache(self) -> None:
         if self.cache is None:
             return
-        old = self._cache_path
+        old = self._cache_key
         t, reg = self.tokens, self.registration
         if t is None or not t.refresh_token or reg is None or not self.registration_issuer:
             if old is not None:
-                self.cache.delete(old)
-            self._cache_path = None
+                try:
+                    self.cache.delete(old)
+                except OSError as e:
+                    eprint(yellow(f"Warning: cannot update the token cache: {e}"))
+            self._cache_key = self._cache_path = None
             return
         client: dict[str, str | None] = {"client_id": reg.client_id, "via": reg.via, "auth_method": reg.auth_method}
         # Only a dynamically registered secret is stored: it cannot be had again.
         if reg.via == "dcr" and reg.client_secret:
             client["client_secret"] = reg.client_secret
+        entry = Entry(issuer=self.registration_issuer, resource=self.resource, client=client,
+                      token_endpoint=self._cached_token_endpoint, refresh_token=t.refresh_token, scope=t.scope)
         try:
-            path = self.cache.save(Entry(issuer=self.registration_issuer, resource=self.resource, client=client,
-                                         token_endpoint=self._cached_token_endpoint,
-                                         refresh_token=t.refresh_token, scope=t.scope))
+            path = self.cache.save(entry)
+            if path is not None and old is not None and old != entry.key:
+                self.cache.delete(old)
         except OSError as e:
             eprint(yellow(f"Warning: cannot write the token cache: {e}"))
             return
-        if path is not None and old is not None and old != path:
-            self.cache.delete(old)
-        self._cache_path = path
+        if path is not None:
+            self._cache_key, self._cache_path = entry.key, path
 
 
 class _Pending(Exception):
