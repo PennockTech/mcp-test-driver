@@ -15,10 +15,11 @@ from mcp_test_driver.tokencache import (
     ENV_VAR,
     CacheConfigError,
     Entry,
+    Setting,
     TokenCache,
     configured,
     default_dir,
-    find_config,
+    project_configs,
     resolve_dir,
 )
 
@@ -42,40 +43,60 @@ def _user_config(text: str) -> Path:
     return path
 
 
-class TestFindConfig:
+class TestConfigFiles:
     def test_none_by_default(self, repo: Path) -> None:
-        assert find_config(repo / "sub") is None
-        assert not configured(repo / "sub").enabled
+        assert project_configs(repo / "sub") == []
+        assert configured(repo / "sub") == Setting(False, "default")
 
     def test_parent_within_checkout(self, repo: Path) -> None:
         (repo / CONFIG_NAME).write_text(ON)
-        assert find_config(repo / "sub" / "deeper") == repo / CONFIG_NAME
+        assert project_configs(repo / "sub" / "deeper") == [repo / CONFIG_NAME]
         assert configured(repo / "sub" / "deeper").enabled
 
-    def test_nearest_wins(self, repo: Path) -> None:
+    def test_nearer_project_file_overrides(self, repo: Path) -> None:
         (repo / CONFIG_NAME).write_text(ON)
         (repo / "sub" / CONFIG_NAME).write_text(OFF)
+        assert project_configs(repo / "sub" / "deeper") == [repo / CONFIG_NAME, repo / "sub" / CONFIG_NAME]
         assert not configured(repo / "sub" / "deeper").enabled
+
+    def test_file_without_the_key_does_not_override(self, repo: Path) -> None:
+        (repo / CONFIG_NAME).write_text(ON)
+        (repo / "sub" / CONFIG_NAME).write_text("# nothing yet\n")
+        assert configured(repo / "sub") == Setting(True, str(repo / CONFIG_NAME))
 
     def test_stops_at_git_root(self, repo: Path) -> None:
         (repo.parent / CONFIG_NAME).write_text(ON)
-        assert find_config(repo / "sub") is None
+        assert project_configs(repo / "sub") == []
 
     def test_outside_a_checkout_only_cwd(self, tmp_path: Path) -> None:
         (tmp_path / CONFIG_NAME).write_text(ON)
         (tmp_path / "a").mkdir()
-        assert find_config(tmp_path / "a") is None
-        assert find_config(tmp_path) == tmp_path / CONFIG_NAME
+        assert project_configs(tmp_path / "a") == []
+        assert project_configs(tmp_path) == [tmp_path / CONFIG_NAME]
 
-    def test_user_config_after_project(self, repo: Path) -> None:
+    def test_user_config_alone(self, repo: Path) -> None:
         user = _user_config(ON)
-        assert find_config(repo) == user
-        (repo / CONFIG_NAME).write_text(OFF)
-        assert not configured(repo).enabled
+        assert configured(repo) == Setting(True, str(user))
 
-    def test_project_file_without_the_key_means_default(self, repo: Path) -> None:
-        (repo / CONFIG_NAME).write_text("# nothing yet\n")
-        assert configured(repo).source == "default"
+    def test_project_overrides_user(self, repo: Path) -> None:
+        _user_config(ON)
+        (repo / CONFIG_NAME).write_text(OFF)
+        assert configured(repo) == Setting(False, str(repo / CONFIG_NAME))
+
+    def test_user_config_can_ignore_project_files(self, repo: Path) -> None:
+        user = _user_config("[config]\nproject_files = false\n" + OFF)
+        (repo / CONFIG_NAME).write_text(ON)
+        assert configured(repo) == Setting(False, str(user))
+        _user_config("[config]\nproject_files = false\n")
+        assert configured(repo) == Setting(False, "default")
+
+    def test_project_file_cannot_set_project_files(self, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        _user_config("[config]\nproject_files = false\n")
+        (repo / "sub" / CONFIG_NAME).write_text("[config]\nproject_files = true\n" + ON)
+        assert not configured(repo / "sub").enabled
+        _user_config("")
+        assert configured(repo / "sub").enabled
+        assert "[config] is only in the user config file" in capsys.readouterr().err
 
     def test_unknown_key_warns(self, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
         (repo / CONFIG_NAME).write_text("[oauth]\ntoken_cache = true\ntoken_cache_dir = '/tmp/x'\n")
@@ -83,9 +104,14 @@ class TestFindConfig:
         assert "unknown setting oauth.token_cache_dir" in capsys.readouterr().err
 
     @pytest.mark.parametrize("text", ["[oauth]\ntoken_cache = 'yes'\n", "oauth = 1\n", "[oauth\n"])
-    def test_bad_config_is_an_error(self, repo: Path, text: str) -> None:
+    def test_bad_project_config_is_an_error(self, repo: Path, text: str) -> None:
         (repo / CONFIG_NAME).write_text(text)
         with pytest.raises(CacheConfigError, match=CONFIG_NAME):
+            configured(repo)
+
+    def test_bad_user_config_is_an_error(self, repo: Path) -> None:
+        _user_config("[config]\nproject_files = 'no'\n")
+        with pytest.raises(CacheConfigError, match="config.toml"):
             configured(repo)
 
 

@@ -15,10 +15,13 @@ for every process.
 
 - The cache is off unless asked for.  First answer wins:
   `--no-token-cache` / `--token-cache[=DIR]`, then
-  `$MCP_TEST_DRIVER_TOKEN_CACHE`, then `[oauth] token_cache` in the first
-  config file found (`.mcp-test-driver.toml` from the current directory
-  up to the git root, then `$XDG_CONFIG_HOME/mcp-test-driver/config.toml`).
-  `--conformance-client` never uses it.
+  `$MCP_TEST_DRIVER_TOKEN_CACHE`, then `[oauth] token_cache` from the
+  config files, layered: `$XDG_CONFIG_HOME/mcp-test-driver/config.toml`
+  first, then each `.mcp-test-driver.toml` from the git root down to the
+  current directory, a nearer file overriding.  The user file alone can
+  set `[config] project_files = false` to ignore project files; a project
+  file can never re-enable them.  `--conformance-client` never uses the
+  cache.
 - Config files hold no secrets and cannot choose the cache location, so a
   committed config cannot steer credentials into a checkout.  Only the
   command line can pick another directory.

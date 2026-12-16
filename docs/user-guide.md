@@ -265,6 +265,12 @@ so the next run logs in silently, either pass `--token-cache`, set
 token_cache = true
 ```
 
+Settings layer: your own `~/.config/mcp-test-driver/config.toml` is read
+first, then each `.mcp-test-driver.toml` from the checkout's root down to
+the current directory, and a nearer file overrides.  To ignore project
+files altogether, put `[config]` `project_files = false` in your own
+file; a project file cannot turn that back on.
+
 Tokens go in `~/.local/state/mcp-test-driver/tokens/` (or under
 `$XDG_STATE_HOME`), readable only by you; never next to the config.  A
 run that uses one says so on stderr.  `--oauth-forget URL` deletes one

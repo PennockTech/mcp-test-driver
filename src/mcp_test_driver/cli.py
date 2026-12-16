@@ -182,8 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="keep OAuth refresh tokens between runs; --token-cache alone uses "
                         "$XDG_STATE_HOME/mcp-test-driver/tokens, --token-cache=DIR another directory.  "
                         "Also turned on by $MCP_TEST_DRIVER_TOKEN_CACHE=1 or `[oauth] token_cache = true` "
-                        "in .mcp-test-driver.toml (this directory up to the git root) or "
-                        "~/.config/mcp-test-driver/config.toml")
+                        "in ~/.config/mcp-test-driver/config.toml, overridden by "
+                        ".mcp-test-driver.toml files from the git root down to here")
     g.add_argument("--no-token-cache", action="store_true",
                    help="keep OAuth credentials in memory only, whatever the environment or config says")
     g.add_argument("--oauth-forget", action="store_true",

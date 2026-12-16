@@ -7,10 +7,12 @@ between runs.  In order, first answer wins:
 
   1. --no-token-cache, or --token-cache[=DIR]
   2. $MCP_TEST_DRIVER_TOKEN_CACHE (1/0, true/false, yes/no, on/off)
-  3. the first config file found: .mcp-test-driver.toml in the current
-     directory or a parent, up to the enclosing git checkout's root (only
-     the current directory outside a checkout), then
-     $XDG_CONFIG_HOME/mcp-test-driver/config.toml; `[oauth] token_cache`
+  3. `[oauth] token_cache` in the config files, read in layers, later
+     ones overriding: $XDG_CONFIG_HOME/mcp-test-driver/config.toml, then
+     each .mcp-test-driver.toml from the enclosing git checkout's root
+     down to the current directory (only the current directory outside a
+     checkout).  The user file alone can set `[config] project_files =
+     false`, which skips the project files entirely.
 
 A config file holds no secrets and cannot move the cache, so committing
 one is safe.  The cache lives in $XDG_STATE_HOME/mcp-test-driver/tokens
@@ -46,7 +48,7 @@ FORMAT_VERSION = 1
 
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off", ""})
-_OAUTH_KEYS = frozenset({"token_cache"})
+_KEYS = {"oauth": frozenset({"token_cache"}), "config": frozenset({"project_files"})}
 
 
 class CacheConfigError(ValueError):
@@ -70,16 +72,13 @@ def user_config(env: Mapping[str, str] = os.environ) -> Path:
     return _xdg("XDG_CONFIG_HOME", ".config", env) / "mcp-test-driver" / "config.toml"
 
 
-def find_config(cwd: Path | None = None, env: Mapping[str, str] = os.environ) -> Path | None:
-    """The config file that applies here, or None."""
+def project_configs(cwd: Path | None = None) -> list[Path]:
+    """The project config files that apply here, outermost first."""
     here = (cwd or Path.cwd()).resolve()
     chain = [here, *here.parents]
     root = next((d for d in chain if (d / ".git").exists()), None)
-    for d in chain[: chain.index(root) + 1] if root else [here]:
-        if (d / CONFIG_NAME).is_file():
-            return d / CONFIG_NAME
-    home = user_config(env)
-    return home if home.is_file() else None
+    dirs = chain[: chain.index(root) + 1] if root else [here]
+    return [d / CONFIG_NAME for d in reversed(dirs) if (d / CONFIG_NAME).is_file()]
 
 
 # ── turning it on ──────────────────────────────────────────────────────
@@ -101,33 +100,48 @@ def _parse_bool(value: str, source: str) -> bool:
     raise CacheConfigError(f"{source}: expected 1/0, true/false, yes/no or on/off, got {value!r}")
 
 
-def read_config(path: Path) -> bool | None:
-    """`[oauth] token_cache` from one config file; None when it is not set."""
+def read_config(path: Path, *, user: bool) -> dict[str, dict[str, bool]]:
+    """The known settings in one config file, as {table: {key: value}}."""
     try:
         data = tomllib.loads(path.read_text())
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise CacheConfigError(f"{path}: {e}") from e
-    oauth = data.get("oauth", {})
-    if not isinstance(oauth, dict):
-        raise CacheConfigError(f"{path}: [oauth] must be a table")
-    for key in sorted(set(oauth) - _OAUTH_KEYS):
-        eprint(yellow(f"Warning: {path}: unknown setting oauth.{key}; ignored."))
-    value = oauth.get("token_cache")
-    if value is None or isinstance(value, bool):
-        return value
-    raise CacheConfigError(f"{path}: oauth.token_cache must be true or false")
+    out: dict[str, dict[str, bool]] = {}
+    for name, table in data.items():
+        if name not in _KEYS or (name == "config" and not user):
+            # Only the user's own file may decide whether project files count.
+            where = "only in the user config file" if name == "config" else "unknown"
+            eprint(yellow(f"Warning: {path}: [{name}] is {where}; ignored."))
+            continue
+        if not isinstance(table, dict):
+            raise CacheConfigError(f"{path}: [{name}] must be a table")
+        for key in sorted(set(table) - _KEYS[name]):
+            eprint(yellow(f"Warning: {path}: unknown setting {name}.{key}; ignored."))
+        for key in _KEYS[name] & set(table):
+            if not isinstance(table[key], bool):
+                raise CacheConfigError(f"{path}: {name}.{key} must be true or false")
+            out.setdefault(name, {})[key] = table[key]
+    return out
 
 
 def configured(cwd: Path | None = None, env: Mapping[str, str] = os.environ) -> Setting:
     """The setting from the environment and config files, ignoring flags."""
     if ENV_VAR in env:
         return Setting(_parse_bool(env[ENV_VAR], f"${ENV_VAR}"), f"${ENV_VAR}")
-    path = find_config(cwd, env)
-    if path is not None:
-        value = read_config(path)
-        if value is not None:
-            return Setting(value, str(path))
-    return Setting(False, "default")
+    setting = Setting(False, "default")
+    user = user_config(env)
+    allow_projects = True
+    if user.is_file():
+        settings = read_config(user, user=True)
+        allow_projects = settings.get("config", {}).get("project_files", True)
+        if "token_cache" in settings.get("oauth", {}):
+            setting = Setting(settings["oauth"]["token_cache"], str(user))
+    if allow_projects:
+        for path in project_configs(cwd):
+            value = read_config(path, user=False).get("oauth", {}).get("token_cache")
+            if value is not None:
+                setting = Setting(value, str(path))
+    return setting
 
 
 def resolve_dir(flag: str | None, disable: bool, cwd: Path | None = None,
