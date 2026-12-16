@@ -164,3 +164,50 @@ class TestEndToEnd:
     def test_era_stateless_against_handshake_server_fails(self, fake_stdio) -> None:  # noqa: ANN001
         r = _run(["--no-trace", "--era", "stateless", "--probe-timeout", "1", *fake_stdio({"tools": SAMPLE_TOOLS})])
         assert r.returncode == 1 and "stateless" in r.stderr
+
+
+class TestTokenCacheFlags:
+    def _args(self, *argv: str) -> object:
+        return cli.build_parser().parse_args(cli._normalise_argv([*argv, "https://example.com/mcp"]))
+
+    def test_bare_flag_means_default_dir(self) -> None:
+        from mcp_test_driver.tokencache import default_dir
+
+        assert cli.token_cache_dir(self._args("--token-cache")) == default_dir()
+
+    def test_off_unless_asked(self) -> None:
+        assert cli.token_cache_dir(self._args()) is None
+
+    def test_dir_flag(self, tmp_path: Path) -> None:
+        assert cli.token_cache_dir(self._args(f"--token-cache={tmp_path}")) == tmp_path
+
+    def test_contradiction(self) -> None:
+        with pytest.raises(ValueError, match="contradict"):
+            cli.token_cache_dir(self._args("--token-cache", "--no-token-cache"))
+
+    def test_old_single_file_cache_refused(self, tmp_path: Path) -> None:
+        old = tmp_path / "tokens.json"
+        old.write_text("{}")
+        with pytest.raises(ValueError, match="now a directory"):
+            cli.token_cache_dir(self._args(f"--token-cache={old}"))
+
+    def test_env_turns_on_and_conformance_turns_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("MCP_TEST_DRIVER_TOKEN_CACHE", "1")
+        assert cli.token_cache_dir(self._args()) is not None
+        assert cli.token_cache_dir(self._args("--conformance-client")) is None
+
+    def test_oauth_forget(self, tmp_path: Path) -> None:
+        from mcp_test_driver.tokencache import Entry, TokenCache
+
+        cache = TokenCache(tmp_path / "t")
+        for host in ("a", "b"):
+            cache.save(Entry(issuer="https://as", resource=f"https://{host}.example/mcp",
+                             client={"client_id": "c"}, token_endpoint=None, refresh_token="r"))
+        r = _run([f"--token-cache={cache.dir}", "--oauth-forget", "https://a.example/mcp"])
+        assert r.returncode == 0 and "Deleted 1 " in r.stderr
+        assert len(list(cache.dir.glob("*.json"))) == 1
+        r = _run([f"--token-cache={cache.dir}", "--oauth-forget"])
+        assert r.returncode == 0 and "Deleted 1 " in r.stderr and not cache.dir.exists()
+        r = _run(["--oauth-forget"])
+        assert r.returncode == 0 and "No cached OAuth credentials" in r.stderr
+        assert _run(["--oauth-forget", "some-command"]).returncode == 1

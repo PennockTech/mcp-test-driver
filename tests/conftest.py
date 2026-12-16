@@ -33,6 +33,15 @@ SAMPLE_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _no_personal_token_cache(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's own cache settings and cached credentials out of every test."""
+    home = tmp_path_factory.mktemp("xdg")
+    monkeypatch.delenv("MCP_TEST_DRIVER_TOKEN_CACHE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / "state"))
+
+
 @pytest.fixture
 def fake_stdio(tmp_path: Path) -> Callable[[dict[str, Any]], list[str]]:
     """Return a factory: scenario → command line for a fake stdio server."""

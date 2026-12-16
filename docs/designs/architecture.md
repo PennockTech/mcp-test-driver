@@ -33,7 +33,8 @@ src/mcp_test_driver/
   icons.py       icon lint (type and size from the bytes, origin) and same-origin loading
   provenance.py  writing new or replacement files, with provenance attributes (xdg, macOS quarantine)
   auth_diag.py   OAuth discovery (PRM, AS metadata) and its checks
-  oauth.py       OAuth client: PKCE, CIMD/DCR, refresh, step-up, token cache
+  oauth.py       OAuth client: PKCE, CIMD/DCR, refresh, step-up
+  tokencache.py  the opt-in refresh-token cache and the config that turns it on
   parse.py       key=value argument parsing for the REPL
   color.py       ANSI colour helpers
 tests/           one test file per module; fakes/ and integration/ (see tests/AGENTS.md)

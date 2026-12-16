@@ -15,7 +15,8 @@ later, with 2025-03-26 fallbacks):
     authorization (RFC 8628, not MCP-specified, offered when the AS has it)
   - RFC 8707 resource indicators on every authorization and token request
   - RFC 9207 iss validation, refresh tokens, step-up on insufficient_scope
-  - credentials keyed by issuer (2026-07-28), optionally cached on disk
+  - credentials keyed by issuer (2026-07-28); refresh tokens optionally
+    cached on disk (tokencache.py)
 
 Diagnostics come first: every deviation is a finding.  The flow refuses
 to continue only where continuing would leak credentials (a resource or
@@ -26,8 +27,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
-import os
 import secrets
 import select
 import sys
@@ -35,7 +34,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Literal
@@ -55,6 +54,7 @@ from .fetch import Fetched, JsonFetcher
 from .net import HttpClient, NetConfig
 from .messages import as_obj
 from .sanitize import sanitize, sanitize_any
+from .tokencache import Entry, TokenCache
 from .transport.base import TransportError
 
 # Our Client ID Metadata Document (CIMD), published from site/oauth/client.json
@@ -81,6 +81,10 @@ class OAuthError(TransportError):
     """Login failed; a TransportError so callers report it like any HTTP failure."""
 
 
+class GrantRejected(OAuthError):
+    """The token endpoint said invalid_grant: the code or refresh token is dead."""
+
+
 @dataclass
 class OAuthOptions:
     flow: Flow = "code"
@@ -92,6 +96,7 @@ class OAuthOptions:
     default_cimd_url: str = CIMD_CLIENT_ID
     callback_port: int | None = None
     browser: bool = False
+    # The cache directory (see tokencache.py), or None for memory only.
     token_cache: Path | None = None
     scopes: list[str] | None = None
 
@@ -224,6 +229,10 @@ class OAuthClient:
         # The issuer our registration belongs to: re-register if it changes.
         self.registration_issuer: str | None = None
         self._cached_token_endpoint: str | None = None
+        self.cache = TokenCache(options.token_cache) if options.token_cache else None
+        self._cache_path: Path | None = None
+        # Set while the tokens are a refresh token read from disk and not yet used.
+        self._from_cache = False
         self._load_cache()
 
     # ── public entry points ────────────────────────────────────────────
@@ -302,7 +311,21 @@ class OAuthClient:
             raise OAuthError("no token endpoint known; log in again")
         fields = {"grant_type": "refresh_token", "refresh_token": self.tokens.refresh_token,
                   "resource": self.resource}
-        new = self._token_request(str(endpoint), fields)
+        if self._from_cache:
+            self._from_cache = False
+            eprint(dim(f"Using the cached OAuth refresh token for {sanitize_any(self.tokens.issuer)} "
+                       f"({self._cache_path})"))
+            try:
+                new = self._token_request(str(endpoint), fields)
+            except OAuthError as e:
+                # A cached token that fails leaves nothing to retry: log in afresh.
+                self.tokens = None
+                if isinstance(e, GrantRejected):
+                    eprint(dim("  the server no longer accepts it; removing it from the cache"))
+                    self._save_cache()
+                raise
+        else:
+            new = self._token_request(str(endpoint), fields)
         if new.refresh_token is None:
             new.refresh_token = self.tokens.refresh_token
         new.issuer, new.resource = self.tokens.issuer, self.resource
@@ -331,7 +354,12 @@ class OAuthClient:
             left = int(t.expires_at - time.time())
             lines.append(f"expires: in {left}s" if left > 0 else "expires: expired")
         lines.append(f"refresh token: {'yes' if t.refresh_token else 'no'}")
-        lines.append(f"access token: {t.access_token[:4]}… ({len(t.access_token)} chars)")
+        if t.access_token:
+            lines.append(f"access token: {t.access_token[:4]}… ({len(t.access_token)} chars)")
+        else:
+            lines.append("access token: none yet (the cached refresh token will mint one)")
+        if self.cache is not None:
+            lines.append(f"token cache: {self._cache_path or self.cache.dir}")
         return lines
 
     # ── safety checks ──────────────────────────────────────────────────
@@ -545,6 +573,8 @@ class OAuthClient:
             err = data.get("error")
             if err in ("authorization_pending", "slow_down"):
                 raise _Pending(err == "slow_down")
+            if err == "invalid_grant":
+                raise GrantRejected(f"token request failed: {self._oauth_error(got)}")
             raise OAuthError(f"token request failed: {self._oauth_error(got)}")
         if str(data.get("token_type", "")).lower() != "bearer":
             self.log.violation("token-type", f"token_type is {sanitize_any(data.get('token_type'))!r}, not Bearer",
@@ -565,52 +595,56 @@ class OAuthClient:
             return sanitize(f"{data['error']} {data.get('error_description', '')}".strip())
         return got.describe()
 
-    # ── cache (credentials keyed by issuer + resource) ─────────────────
+    # ── cache (refresh tokens keyed by issuer + resource + client) ─────
 
-    def _cache_key(self) -> str:
-        return self.resource
+    def _wanted_client(self) -> str | None:
+        """The client a cached entry must belong to; None accepts CIMD or DCR."""
+        return self.options.client_id or self.options.client_metadata_url
 
     def _load_cache(self) -> None:
-        path = self.options.token_cache
-        if path is None or not path.exists():
+        if self.cache is None:
             return
-        mode = path.stat().st_mode & 0o077
-        if mode:
-            eprint(red(f"Warning: token cache {path} is readable by others (mode {oct(mode)}); not using it."))
+        entry = self.cache.load(self.resource, self._wanted_client())
+        if entry is None:
             return
-        try:
-            entry = json.loads(path.read_text()).get(self._cache_key())
-        except (OSError, json.JSONDecodeError):
-            return
-        if not isinstance(entry, dict):
-            return
-        reg, tok = entry.get("registration"), entry.get("tokens")
-        if isinstance(reg, dict):
-            self.registration = Registration(**reg)
-            self.registration_issuer = entry.get("issuer")
-        if isinstance(tok, dict):
-            self.tokens = TokenSet(**tok)
-        self._cached_token_endpoint = entry.get("token_endpoint")
+        c = entry.client
+        via = str(c.get("via", "pre-registered"))
+        # A pre-registered secret comes from the environment each run, never the disk.
+        secret = self.options.client_secret if via == "pre-registered" else c.get("client_secret")
+        self.registration = Registration(str(c["client_id"]), secret if isinstance(secret, str) else None,
+                                         via, str(c.get("auth_method", "none")))
+        self.registration_issuer = entry.issuer
+        self._cached_token_endpoint = entry.token_endpoint
+        # No access token: expires_at 0 makes the first request refresh.
+        self.tokens = TokenSet(access_token="", refresh_token=entry.refresh_token, expires_at=0.0,
+                               scope=entry.scope, issuer=entry.issuer, resource=self.resource)
+        self._cache_path = entry.path
+        self._from_cache = True
 
     def _save_cache(self) -> None:
-        path = self.options.token_cache
-        if path is None:
+        if self.cache is None:
             return
+        old = self._cache_path
+        t, reg = self.tokens, self.registration
+        if t is None or not t.refresh_token or reg is None or not self.registration_issuer:
+            if old is not None:
+                self.cache.delete(old)
+            self._cache_path = None
+            return
+        client: dict[str, str | None] = {"client_id": reg.client_id, "via": reg.via, "auth_method": reg.auth_method}
+        # Only a dynamically registered secret is stored: it cannot be had again.
+        if reg.via == "dcr" and reg.client_secret:
+            client["client_secret"] = reg.client_secret
         try:
-            data = json.loads(path.read_text()) if path.exists() else {}
-        except (OSError, json.JSONDecodeError):
-            data = {}
-        data[self._cache_key()] = {
-            "issuer": self.registration_issuer,
-            "token_endpoint": self._cached_token_endpoint,
-            "registration": asdict(self.registration) if self.registration else None,
-            "tokens": asdict(self.tokens) if self.tokens else None,
-        }
-        tmp = path.with_name(path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, path)
+            path = self.cache.save(Entry(issuer=self.registration_issuer, resource=self.resource, client=client,
+                                         token_endpoint=self._cached_token_endpoint,
+                                         refresh_token=t.refresh_token, scope=t.scope))
+        except OSError as e:
+            eprint(yellow(f"Warning: cannot write the token cache: {e}"))
+            return
+        if path is not None and old is not None and old != path:
+            self.cache.delete(old)
+        self._cache_path = path
 
 
 class _Pending(Exception):

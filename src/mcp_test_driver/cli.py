@@ -178,8 +178,17 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--browser", action="store_true", help="open the authorization URL in a browser")
     g.add_argument("--scope", action="append", metavar="SCOPE",
                    help="request this scope instead of the server's (repeatable)")
-    g.add_argument("--token-cache", type=Path, metavar="PATH",
-                   help="keep OAuth credentials in this file (mode 0600), keyed by server")
+    g.add_argument("--token-cache", metavar="DIR",
+                   help="keep OAuth refresh tokens between runs; --token-cache alone uses "
+                        "$XDG_STATE_HOME/mcp-test-driver/tokens, --token-cache=DIR another directory.  "
+                        "Also turned on by $MCP_TEST_DRIVER_TOKEN_CACHE=1 or `[oauth] token_cache = true` "
+                        "in .mcp-test-driver.toml (this directory up to the git root) or "
+                        "~/.config/mcp-test-driver/config.toml")
+    g.add_argument("--no-token-cache", action="store_true",
+                   help="keep OAuth credentials in memory only, whatever the environment or config says")
+    g.add_argument("--oauth-forget", action="store_true",
+                   help="delete cached OAuth credentials, for the target URL or (with no target) all, "
+                        "then exit")
 
     p.add_argument("target", nargs=argparse.REMAINDER,
                    help="server command and its arguments, or an http(s) URL")
@@ -187,15 +196,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _normalise_argv(argv: list[str]) -> list[str]:
-    """`--roots` alone means the current directory.
+    """`--roots` alone means the current directory; `--token-cache` alone, the default one.
 
-    It cannot take a separate value word, or `--roots aifr mcp` would treat
+    Neither can take a separate value word, or `--roots aifr mcp` would treat
     the server command as the path; only `--roots=PATH` sets one.
     """
     out = []
     for i, a in enumerate(argv):
         if a == "--roots":
             out.append(f"--roots={Path.cwd()}")
+        elif a == "--token-cache":
+            out.append("--token-cache=")
         elif not a.startswith("-"):
             out.extend(argv[i:])
             break
@@ -221,6 +232,8 @@ def parse_headers(specs: list[str]) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(_normalise_argv(sys.argv[1:] if argv is None else argv))
+    if args.oauth_forget:
+        sys.exit(run_oauth_forget(args))
     if not args.target:
         parser.print_usage()
         sys.exit(1)
@@ -560,7 +573,7 @@ def attach_oauth(session: McpSession, args: argparse.Namespace) -> None:
         client_metadata_url=args.client_metadata_url,
         callback_port=args.callback_port,
         browser=args.browser,
-        token_cache=args.token_cache,
+        token_cache=token_cache_dir(args),
         scopes=args.scope,
     )
     if getattr(args, "default_cimd_url", None):
@@ -571,6 +584,42 @@ def attach_oauth(session: McpSession, args: argparse.Namespace) -> None:
         url, options, session.findings, fetcher=JsonFetcher(net=args.net),
         open_url=partial(headless_open, net=args.net) if getattr(args, "headless_auth", False) else None,
     ))
+
+
+def token_cache_dir(args: argparse.Namespace) -> Path | None:
+    """Where to cache OAuth credentials, or None; ValueError for unusable settings."""
+    from .tokencache import resolve_dir
+
+    if args.token_cache is not None and args.no_token_cache:
+        raise ValueError("--token-cache and --no-token-cache contradict each other")
+    # The conformance runner expects a fresh client every scenario.
+    path = resolve_dir(args.token_cache, args.no_token_cache or args.conformance_client)
+    if path is not None and path.is_file():
+        raise ValueError(f"the token cache is now a directory, and {path} is a file "
+                         "(an older single-file cache?); delete it or choose another path")
+    return path
+
+
+def run_oauth_forget(args: argparse.Namespace) -> int:
+    """--oauth-forget: delete cached credentials, whatever turns the cache on."""
+    from .auth_diag import canonical_resource
+    from .tokencache import TokenCache, default_dir
+
+    directory = Path(args.token_cache).expanduser() if args.token_cache else default_dir()
+    resource = None
+    if args.target:
+        if len(args.target) > 1 or not args.target[0].startswith(("http://", "https://")):
+            print("Error: --oauth-forget takes an http(s) URL, or nothing to forget every server",
+                  file=sys.stderr)
+            return 1
+        resource = canonical_resource(args.target[0])
+    gone = TokenCache(directory).forget(resource)
+    what = f"for {resource}" if resource else "for every server"
+    if gone:
+        print(f"Deleted {len(gone)} cached OAuth credential file(s) {what} from {directory}.", file=sys.stderr)
+    else:
+        print(f"No cached OAuth credentials {what} in {directory}.", file=sys.stderr)
+    return 0
 
 
 def report_auth(session: McpSession, err: AuthRequiredError) -> None:
