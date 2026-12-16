@@ -15,13 +15,14 @@ between runs.  In order, first answer wins:
      false`, which skips the project files entirely.
 
 A config file holds no secrets and cannot move the cache, so committing
-one is safe; only the command line names a file.  Otherwise the cache lives in $XDG_STATE_HOME/mcp-test-driver/tokens
-(default ~/.local/state/...), a directory of mode 0700 with one file of
-mode 0600 per issuer, resource and client.  A file holds the client
-registration, the token endpoint and the refresh token; never an access
-token, which is minted afresh from the refresh token on each run.  A
-file or directory that others can read, or that another user owns, is
-ignored with a warning.  Design and reasons: docs/decisions/0019.
+one is safe; only the command line names a file.  Otherwise the cache
+lives in $XDG_STATE_HOME/mcp-test-driver/tokens (default
+~/.local/state/...), a directory of mode 0700 with one file of mode 0600
+per issuer, resource and client.  A file holds the client registration,
+the token endpoint and the refresh token; never an access token, which
+is minted afresh from the refresh token on each run.  A file or
+directory that others can read, or that another user owns, is ignored
+with a warning.  Design and reasons: docs/decisions/0019.
 """
 
 from __future__ import annotations

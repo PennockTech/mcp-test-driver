@@ -180,16 +180,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--scope", action="append", metavar="SCOPE",
                    help="request this scope instead of the server's (repeatable)")
     g.add_argument("--token-cache", type=Path, metavar="FILE",
-                   help="keep OAuth refresh tokens in this file (mode 0600), keyed by server, instead of "
-                        "wherever the settings below would; one file per parallel run works.  Without it the "
-                        "cache is off unless $MCP_TEST_DRIVER_TOKEN_CACHE=1 or `[oauth] token_cache = true` in "
-                        "~/.config/mcp-test-driver/config.toml, overridden by .mcp-test-driver.toml files from "
-                        "the git root down to here, turns on $XDG_STATE_HOME/mcp-test-driver/tokens")
+                   help="keep OAuth refresh tokens in this file (mode 0600), keyed by server")
     g.add_argument("--no-token-cache", action="store_true",
-                   help="keep OAuth credentials in memory only, whatever the environment or config says")
+                   help="keep OAuth credentials in memory only")
     g.add_argument("--oauth-forget", action="store_true",
-                   help="delete cached OAuth credentials, for the target URL or (with no target) all, "
-                        "then exit")
+                   help="delete cached OAuth credentials for the target URL, or all, and exit")
 
     p.add_argument("target", nargs=argparse.REMAINDER,
                    help="server command and its arguments, or an http(s) URL")
