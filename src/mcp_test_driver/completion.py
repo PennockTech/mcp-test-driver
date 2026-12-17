@@ -73,6 +73,8 @@ class CompletionState:
     prompt_args: dict[str, list[str]] = field(default_factory=dict)
     # What /app save takes: tools that render a ui:// resource, and app resources.
     app_targets: list[str] = field(default_factory=list)
+    # What /skills save takes: skill names and paths, and path/file for each file, from /skills.
+    skill_targets: list[str] = field(default_factory=list)
 
     @classmethod
     def from_tools(
@@ -180,6 +182,8 @@ def _pool(arg: commands.Arg, state: CompletionState) -> Collection[str]:
             return _ALL_CLIENT_METHODS
         case commands.Arg.APP:
             return state.app_targets
+        case commands.Arg.SKILL:
+            return state.skill_targets
         case _:
             return []
 

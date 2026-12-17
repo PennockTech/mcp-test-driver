@@ -131,10 +131,15 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
 - **Saved files** carry the usual "downloaded from" attributes where the
   filesystem keeps them (`user.xdg.origin.url` and friends on Linux,
   Where From and quarantine on macOS), so file managers show where they
-  came from.  Neither save command writes through a symlink: without
+  came from.  No save command writes through a symlink: without
   `-f` it refuses, and with `-f` it replaces the link itself.
-- **Skills**: `/skills` lists them; `/skills read` reads a file and
-  checks it against the digest from the listing.
+- **Skills**: `/skills` lists them with their files; `/skills read`
+  reads a file and checks it against the size and digest from the
+  listing.  A skill is a directory: `/skills save <skill> <dir>` writes
+  all its files under a new directory, and `/skills save
+  <skill>/<path> <file>` writes one under any name.  Files that differ
+  from the listing are still written, and flagged, so you can see what
+  the server sent.
 - **Structured output**: a tool with an `outputSchema` that returns no
   `structuredContent` is flagged.  If the `jsonschema` package is
   installed alongside (`uvx 'mcp-test-driver[validate]'`), the content

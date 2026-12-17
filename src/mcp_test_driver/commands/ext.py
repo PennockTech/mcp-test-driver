@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,8 +16,11 @@ from ..features import APP_MIME, app_uri
 from ..messages import as_obj
 from ..parse import parse_args
 from ..provenance import Provenance
-from ..render import render_result
+from ..protocol import McpError
+from ..render import human_size, render_result
 from ..sanitize import safe_json, sanitize, sanitize_any
+from ..skillfiles import Skill, open_tree, relative_parts, skill_of, subdir
+from ..skillfiles import resolve as resolve_skill
 from ..tasks import TASKS_EXTENSION, print_task
 from ..versions import Feature
 from . import Arg, command
@@ -201,46 +205,81 @@ def cmd_app(repl: Repl, rest: str) -> None:
 # ── skills (SEP-2640) ──────────────────────────────────────────────────
 
 
-def _digest_ok(expected: str, content: dict[str, Any]) -> bool | None:
-    algo, _, want = expected.partition(":")
-    if algo != "sha256":
-        return None
+def _content_bytes(content: dict[str, Any]) -> bytes | None:
+    """The bytes of a text or base64 blob resource content, or None if it has neither."""
     if isinstance(content.get("text"), str):
-        data = content["text"].encode()
-    elif isinstance(content.get("blob"), str):
-        data = base64.b64decode(content["blob"])
-    else:
-        return None
-    return hashlib.sha256(data).hexdigest() == want
+        return content["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
+    if isinstance(content.get("blob"), str):
+        try:
+            return base64.b64decode(content["blob"], validate=True)
+        except ValueError:
+            return None
+    return None
+
+
+def _skills(repl: Repl) -> list[Skill]:
+    return [s for e in repl.skills.values() if (s := skill_of(e))]
+
+
+def _load_skills(repl: Repl) -> None:
+    """Fetch skills/list, remembering the entries for digests and completion."""
+    result = repl.session.call("skills/list")
+    entries = [as_obj(s) for s in result.get("skills", []) if isinstance(s, dict)]
+    repl.skills = {str(s.get("uri")): s for s in entries}
+    targets: list[str] = []
+    for skill in _skills(repl):
+        targets += {skill.path, skill.name}
+        for f in skill.files or []:
+            parts = relative_parts(skill, str(f.get("uri")))
+            if parts:
+                targets.append(sanitize("/".join([skill.path, *parts])))
+    repl.cache.completion.skill_targets[:] = sorted({sanitize(t) for t in targets})
 
 
 @command(
     "/skills",
     group="Resources",
-    summary="Skills extension: list, describe and read skills (verifying digests)",
-    usage="/skills                list (skills/list)\n/skills get <uri>      (skills/get)\n"
-          "/skills read <uri>     read a skill file, checking its listed digest",
-    words=("get", "read"),
+    arg=Arg.SKILL,
+    summary="Skills extension: list, describe, read and save skills (verifying digests)",
+    usage="/skills                list (skills/list), with each skill's files\n"
+          "/skills get <uri>      (skills/get)\n"
+          "/skills read <uri>     read a skill file, checking its listed size and digest\n"
+          "/skills save [-f] <skill> <dir>   write every file of a skill under a new directory\n"
+          "/skills save [-f] <skill>/<path> <file>   write one file of it (a skill:// URI works too)\n"
+          "                         <skill> is a name or path from /skills; files are checked\n"
+          "                         against the listing and written even if they differ; -f\n"
+          "                         replaces existing files, never writing through a symlink",
+    words=("get", "read", "save"),
+    word_args={"save": Arg.SKILL},
 )
 def cmd_skills(repl: Repl, rest: str) -> None:
     words = rest.split()
     session = repl.session
     if not words:
-        result = session.call("skills/list")
-        skills = [as_obj(s) for s in result.get("skills", []) if isinstance(s, dict)]
-        repl.skills = {str(s.get("uri")): s for s in skills}
-        for s in skills:
-            fm = as_obj(s.get("frontmatter"))
-            files = s.get("resources")
-            n = len(files) if isinstance(files, list) else sanitize_any(files)
-            print(f"  {bold(sanitize_any(fm.get('name', '?')))}  {dim(sanitize_any(s.get('uri')))}  ({n} file(s))")
+        _load_skills(repl)
+        for e in repl.skills.values():
+            fm = as_obj(e.get("frontmatter"))
+            print(f"  {bold(sanitize_any(fm.get('name', '?')))}  {dim(sanitize_any(e.get('uri')))}")
             if fm.get("description"):
                 print(f"    {dim(sanitize_any(fm['description']))}")
-        if not skills:
+            skill = skill_of(e)
+            files = skill.files if skill else None
+            if files is None:
+                print(dim(f"      files: {sanitize_any(e.get('resources'))}"))
+                continue
+            for f in files:
+                parts = relative_parts(skill, str(f.get("uri"))) if skill else None
+                where = "/".join(parts) if parts else str(f.get("uri"))
+                size = f.get("size")
+                print(dim(f"      {sanitize(where)}  {human_size(size) if isinstance(size, int) else '?'}"))
+        if not repl.skills:
             print(dim("No skills listed."))
         return
+    if words[0] == "save":
+        _skill_save(repl, words[1:])
+        return
     if len(words) != 2 or words[0] not in ("get", "read"):
-        print(red("Usage: /skills [get <uri> | read <uri>]"))
+        print(red("Usage: /skills [get <uri> | read <uri> | save [-f] <skill>[/<path>] <dir|file>]"))
         return
     uri = words[1]
     if words[0] == "get":
@@ -248,17 +287,118 @@ def cmd_skills(repl: Repl, rest: str) -> None:
         return
     result = session.call("resources/read", {"uri": uri})
     render_result(result)
-    listed = {str(f.get("uri")): f for s in repl.skills.values() for f in s.get("resources", []) if isinstance(f, dict)}
+    for content in result.get("contents", []):
+        data = _content_bytes(as_obj(content))
+        if data is not None and _check_skill_file(repl, uri, data):
+            print(dim("  size and digest verified"))
+    print_findings(session.findings.take_unshown())
+
+
+def _check_skill_file(repl: Repl, uri: str, data: bytes) -> bool | None:
+    """Compare a skill file with the size and digest skills/list gave.  A mismatch is a
+    finding; None means the file is not listed or its digest is not SHA-256."""
+    listed = {str(f.get("uri")): f for s in _skills(repl) for f in s.files or []}
     entry = listed.get(uri)
     if entry is None:
-        print(yellow("Not listed by /skills, so its digest cannot be checked."))
+        print(yellow(f"{sanitize(uri)} is not listed by /skills, so it cannot be checked."))
+        return None
+    algo, _, want = str(entry.get("digest", "")).partition(":")
+    ok = True
+    if entry.get("size") != len(data):
+        repl.session.findings.violation("skill-size-mismatch",
+                                        f"{sanitize(uri)} is {len(data)} bytes, not the {sanitize_any(entry.get('size'))} "
+                                        "skills/list gave", "SEP-2640")
+        ok = False
+    if algo != "sha256":
+        return None if ok else False
+    if hashlib.sha256(data).hexdigest() != want:
+        repl.session.findings.violation("skill-digest-mismatch",
+                                        f"{sanitize(uri)} does not match the digest skills/list gave",
+                                        "SEP-2640")
+        ok = False
+    return ok
+
+
+def _read_skill_file(repl: Repl, uri: str) -> bytes | None:
+    with quiet_trace():
+        result = repl.session.call("resources/read", {"uri": uri})
+    contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
+    data = next((d for c in contents if (d := _content_bytes(c)) is not None), None)
+    if data is None:
+        print(red(f"No text or valid blob content at {sanitize(uri)}"))
+    return data
+
+
+def _skill_save(repl: Repl, words: list[str]) -> None:
+    force, args = save_args(words)
+    if len(args) != 2:
+        print(red("Usage: /skills save [-f] <skill> <dir>  |  /skills save [-f] <skill>/<path> <file>"))
         return
-    for content in result.get("contents", []):
-        ok = _digest_ok(str(entry.get("digest", "")), as_obj(content))
-        if ok is False:
-            session.findings.violation("skill-digest-mismatch",
-                                       f"{sanitize(uri)} does not match the digest skills/list gave",
-                                       "SEP-2640")
-        elif ok:
-            print(dim("  digest verified"))
-    print_findings(session.findings.take_unshown())
+    if not repl.skills:
+        with quiet_trace():
+            _load_skills(repl)
+    target = resolve_skill(args[0], _skills(repl))
+    if isinstance(target, str):
+        print(red(sanitize(target)))
+        return
+    prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
+    path = Path(args[1])
+    # A mismatch is reported, not refused: the files are untrusted either way, and may be what is being debugged.
+    if target.file_uri is not None:
+        data = _read_skill_file(repl, target.file_uri)
+        if data is not None:
+            _check_skill_file(repl, target.file_uri, data)
+            if save_to_file(path, data, prov, force=force):
+                print(dim(f"Wrote {len(data)} bytes to {path}.  It is server-supplied: treat it as untrusted."))
+    elif target.skill is not None:
+        _save_skill_tree(repl, target.skill, path, prov, force=force)
+    print_findings(repl.session.findings.take_unshown())
+
+
+def _save_skill_tree(repl: Repl, skill: Skill, base: Path, prov: Provenance, *, force: bool) -> None:
+    files = skill.files
+    if files is None:
+        print(red(f"{sanitize(skill.path)} lists its files as {sanitize_any(skill.entry.get('resources'))}; "
+                  "save them one at a time."))
+        return
+    try:
+        base_fd = open_tree(base, force=force)
+    except FileExistsError:
+        print(red(f"{base} already exists; use -f to write into it."))
+        return
+    except OSError as e:
+        print(red(f"Cannot use {base} as a directory: {sanitize(e.strerror or str(e))}"))
+        return
+    written = total = 0
+    try:
+        for f in files:
+            uri = str(f.get("uri"))
+            parts = relative_parts(skill, uri)
+            if parts is None:
+                repl.session.findings.violation(
+                    "skill-file-outside", f"{sanitize(uri)} is not a plain path under {sanitize(skill.root)}; "
+                    "not saved", "SEP-2640")
+                continue
+            try:
+                data = _read_skill_file(repl, uri)
+            except McpError as e:
+                print(red(f"{sanitize(uri)}: {sanitize(e.message)}"))
+                continue
+            if data is None:
+                continue
+            _check_skill_file(repl, uri, data)
+            try:
+                dir_fd = subdir(base_fd, parts[:-1])
+            except OSError as e:
+                print(red(f"Cannot make {base.joinpath(*parts[:-1])}: {sanitize(e.strerror or str(e))}"))
+                continue
+            try:
+                if save_to_file(base.joinpath(*parts), data, prov, force=force, dir_fd=dir_fd, name=parts[-1]):
+                    written += 1
+                    total += len(data)
+            finally:
+                os.close(dir_fd)
+    finally:
+        os.close(base_fd)
+    print(dim(f"Wrote {written} of {len(files)} files ({human_size(total)}) under {base}.  "
+              "They are server-supplied: treat them as untrusted."))

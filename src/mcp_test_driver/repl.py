@@ -71,9 +71,11 @@ class SessionCache:
         return self.lists.get("prompts", [])
 
     def rebuild_completion(self) -> None:
+        skills = self.completion.skill_targets  # from /skills, not from these lists
         self.completion = CompletionState.from_tools(
             self.tools, prompts=self.prompts, resources=self.resources
         )
+        self.completion.skill_targets = skills
 
     @classmethod
     def build(cls, session: McpSession) -> SessionCache:

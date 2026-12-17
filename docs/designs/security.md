@@ -21,6 +21,7 @@ Assume the server is hostile.  Tests for these defences are in
 | Running code or opening pages on the user's machine | URLs are never opened; HTML and images are never rendered | `interactive.py`, `commands/ext.py`, `commands/web.py` |
 | Fetching an icon from somewhere else | `/icon save` fetches only from the origin that named the icon; stdio servers only `data:` icons | `icons.py` |
 | Clobbering a file, or writing through a symlink | Saved files are created with `O_EXCL` and `O_NOFOLLOW`; `-f` writes a new file and renames it over the old | `provenance.py` |
+| Path traversal through server-named files | `/skills save` takes each file's path only from under the skill's root, refuses empty, `.`, `..` and encoded-separator segments, and writes through directory fds opened with `O_NOFOLLOW` | `skillfiles.py` |
 
 ## Displaying server text
 
@@ -97,7 +98,7 @@ Assume the server is hostile.  Tests for these defences are in
 - `/send`, `/notify` and `/raw` send whatever the user types, invalid
   JSON-RPC included.  Only the user can trigger them; nothing a server
   sends becomes a raw send.
-- `/app save` and `/icon save` write server content to a new file the
+- `/app save`, `/icon save` and `/skills save` write server content to a new file the
   user names (or, with `-f`, replace one), labelled with where it came from (and quarantined on
   macOS) when the filesystem allows
   ([decision 0017](../decisions/0017-icons-saved-never-rendered.md)).

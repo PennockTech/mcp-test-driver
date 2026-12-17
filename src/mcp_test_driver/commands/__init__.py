@@ -39,6 +39,7 @@ class Arg(StrEnum):
     METHOD = "method"
     LEVEL = "level"
     APP = "app"
+    SKILL = "skill"
     FREE = "free"
 
 

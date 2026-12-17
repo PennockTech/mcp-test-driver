@@ -1,6 +1,6 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""What /app save and /icon save share: the -f flag and writing the file (decision 0017)."""
+"""What /app save, /icon save and /skills save share: the -f flag and writing the file (decision 0017)."""
 
 from __future__ import annotations
 
@@ -28,10 +28,12 @@ def save_args(words: list[str]) -> tuple[bool, list[str]]:
     return False, words
 
 
-def save_to_file(path: Path, data: bytes, prov: Provenance, *, force: bool) -> bool:
-    """Write server content for a save subcommand; print why not and return False on failure."""
+def save_to_file(path: Path, data: bytes, prov: Provenance, *, force: bool, dir_fd: int | None = None,
+                 name: str | None = None) -> bool:
+    """Write server content for a save subcommand; print why not and return False on failure.
+    dir_fd and name write `name` inside an open directory (see provenance.save_new_file)."""
     try:
-        (replace_file if force else save_new_file)(path, data, prov)
+        (replace_file if force else save_new_file)(path, data, prov, dir_fd=dir_fd, name=name)
     except FileExistsError:
         print(red(f"{path} already exists; use -f to replace it."))
         return False

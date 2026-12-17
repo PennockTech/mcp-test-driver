@@ -89,9 +89,15 @@ def clean_url(url: str | None) -> str | None:
     return out if len(out) <= MAX_URL else None
 
 
-def save_new_file(path: Path, data: bytes, prov: Provenance) -> None:
-    """Create path holding data, with provenance attributes.  Raises FileExistsError or OSError."""
-    fd = os.open(path, _WRITE_FLAGS, 0o666)
+def save_new_file(path: Path, data: bytes, prov: Provenance, *, dir_fd: int | None = None,
+                  name: str | None = None) -> None:
+    """Create path holding data, with provenance attributes.  Raises FileExistsError or OSError.
+
+    With dir_fd, the file is created as `name` in that open directory, so
+    nothing above it is looked up again; path is then only where it is,
+    for the attributes that need one."""
+    entry: str | Path = path if dir_fd is None else _entry_name(name)
+    fd = os.open(entry, _WRITE_FLAGS, 0o666, dir_fd=dir_fd)
     try:
         view = memoryview(data)
         while view:
@@ -99,7 +105,7 @@ def save_new_file(path: Path, data: bytes, prov: Provenance) -> None:
     except BaseException:
         os.close(fd)
         with contextlib.suppress(OSError):
-            os.unlink(path)
+            os.unlink(entry, dir_fd=dir_fd)
         raise
     try:
         set_attributes(fd, path, prov)
@@ -109,21 +115,35 @@ def save_new_file(path: Path, data: bytes, prov: Provenance) -> None:
         os.close(fd)
 
 
-def replace_file(path: Path, data: bytes, prov: Provenance) -> None:
+def _entry_name(name: str | None) -> str:
+    if not name or "/" in name or name in (".", ".."):
+        raise ValueError(f"not a single directory entry: {name!r}")
+    return name
+
+
+def replace_file(path: Path, data: bytes, prov: Provenance, *, dir_fd: int | None = None,
+                 name: str | None = None) -> None:
     """Put a new file holding data at path, replacing whatever entry is there.
 
     The data goes to a new temporary file beside path, which is then
     renamed over it.  A rename replaces the directory entry: a symlink
     at path is itself replaced and its target never touched, a failed
     write leaves the old file whole, and a directory at path makes the
-    rename fail.  Raises OSError."""
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
-    save_new_file(tmp, data, prov)
+    rename fail.  Raises OSError.  dir_fd and name are as for save_new_file."""
+    if dir_fd is None:
+        tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+        save_new_file(tmp, data, prov)
+        target: str | Path = path
+        made: str | Path = tmp
+    else:
+        target = _entry_name(name)
+        made = f".{target}.{secrets.token_hex(6)}.tmp"
+        save_new_file(path.with_name(made), data, prov, dir_fd=dir_fd, name=made)
     try:
-        os.replace(tmp, path)
+        os.replace(made, target, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(tmp)
+            os.unlink(made, dir_fd=dir_fd)
         raise
 
 

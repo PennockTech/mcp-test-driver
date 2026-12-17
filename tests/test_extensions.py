@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from collections.abc import Callable, Iterator
@@ -158,13 +159,80 @@ class TestSkills:
         assert "git-workflow" in capsys.readouterr().out
         r.handle_line("/skills get skill://git-workflow/SKILL.md")
         r.handle_line("/skills read skill://git-workflow/SKILL.md")
-        assert "digest verified" in capsys.readouterr().out
+        assert "size and digest verified" in capsys.readouterr().out
 
     def test_digest_mismatch(self, make: Factory) -> None:
         r = make(self._scenario("# tampered", "# skill"))
         r.handle_line("/skills")
         r.handle_line("/skills read skill://git-workflow/SKILL.md")
         assert any(f.code == "skill-digest-mismatch" for f in r.session.findings)
+
+    @staticmethod
+    def _tree() -> dict[str, Any]:
+        """A two-level skill with a binary file, a tampered file and two unsafe entries."""
+        root = "skill://acme/git-workflow"
+        files = {"SKILL.md": b"# skill", "scripts/check.sh": b"#!/bin/sh\nexit 0\n", "img/logo.bin": b"\x00\x01"}
+        resources = [{"uri": f"{root}/{p}", "digest": "sha256:" + hashlib.sha256(b).hexdigest(), "size": len(b)}
+                     for p, b in files.items()]
+        resources += [{"uri": f"{root}/notes.md", "digest": "sha256:" + hashlib.sha256(b"listed").hexdigest(),
+                       "size": 6},
+                      {"uri": f"{root}/../escape.md", "digest": "sha256:00", "size": 1},
+                      {"uri": "skill://other/x.md", "digest": "sha256:00", "size": 1}]
+        contents: dict[str, Any] = {
+            f"{root}/{p}": [{"uri": f"{root}/{p}", "text": b.decode()} if p.endswith((".md", ".sh"))
+                            else {"uri": f"{root}/{p}", "blob": base64.b64encode(b).decode()}]
+            for p, b in files.items()}
+        contents[f"{root}/notes.md"] = [{"uri": f"{root}/notes.md", "text": "tampered"}]
+        return {"skills": [{"uri": f"{root}/SKILL.md", "frontmatter": {"name": "git-workflow"},
+                            "resources": resources}],
+                "resource_contents": contents}
+
+    def test_list_shows_files_and_completes(self, make: Factory, capsys: pytest.CaptureFixture[str]) -> None:
+        r = make(self._tree())
+        r.handle_line("/skills")
+        out = capsys.readouterr().out
+        assert "scripts/check.sh  17 B" in out and "skill://other/x.md" in out
+        assert {"git-workflow", "acme/git-workflow", "acme/git-workflow/scripts/check.sh"} <= set(
+            r.cache.completion.skill_targets)
+        r.cache.rebuild_completion()
+        assert "git-workflow" in r.cache.completion.skill_targets  # kept across list refreshes
+
+    def test_save_whole_skill(self, make: Factory, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        r = make(self._tree())  # no /skills first: save lists them itself
+        out = tmp_path / "skill"
+        r.handle_line(f"/skills save git-workflow {out}")
+        assert (out / "SKILL.md").read_text() == "# skill"
+        assert (out / "scripts" / "check.sh").read_text() == "#!/bin/sh\nexit 0\n"
+        assert (out / "img" / "logo.bin").read_bytes() == b"\x00\x01"
+        assert (out / "notes.md").read_text() == "tampered"  # saved, and flagged
+        assert not (tmp_path / "escape.md").exists() and not (out / "x.md").exists()
+        codes = {f.code for f in r.session.findings}
+        assert {"skill-digest-mismatch", "skill-size-mismatch", "skill-file-outside"} <= codes
+        assert "Wrote 4 of 6 files" in capsys.readouterr().out
+        r.handle_line(f"/skills save acme/git-workflow {out}")
+        assert "already exists" in capsys.readouterr().out
+        (out / "scripts" / "check.sh").unlink()
+        (out / "scripts").rmdir()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (out / "scripts").symlink_to(elsewhere)
+        r.handle_line(f"/skills save -f git-workflow {out}")
+        assert "Cannot make" in capsys.readouterr().out
+        assert list(elsewhere.iterdir()) == []  # never written through the symlink
+
+    def test_save_one_file(self, make: Factory, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        r = make(self._tree())
+        out = tmp_path / "check"
+        r.handle_line(f"/skills save git-workflow/scripts/check.sh {out}")
+        assert out.read_text() == "#!/bin/sh\nexit 0\n"
+        r.handle_line(f"/skills save git-workflow/scripts/check.sh {out}")
+        assert "already exists" in capsys.readouterr().out
+        r.handle_line(f"/skills save -f skill://acme/git-workflow/img/logo.bin {out}")
+        assert out.read_bytes() == b"\x00\x01"
+        r.handle_line(f"/skills save nosuch {out}")
+        assert "No listed skill" in capsys.readouterr().out
+        r.handle_line("/skills save git-workflow")
+        assert "Usage" in capsys.readouterr().out
 
 
 def test_extension_command_and_report(make: Factory, capsys: pytest.CaptureFixture[str]) -> None:
