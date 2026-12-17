@@ -35,6 +35,7 @@ class Arg(StrEnum):
     TOOL = "tool"
     PROMPT = "prompt"
     RESOURCE = "resource"
+    RESOURCE_TARGET = "resource_target"  # a listed URI, or a resource's unambiguous name
     COMMAND = "command"
     METHOD = "method"
     LEVEL = "level"
@@ -67,6 +68,8 @@ class Command:
 
 REGISTRY: dict[str, Command] = {}
 ALIASES: dict[str, str] = {}
+# Old names kept working after a rename, but left out of /help and Tab so they fade away.
+HIDDEN_ALIASES: dict[str, str] = {}
 
 
 def command(
@@ -79,27 +82,32 @@ def command(
     arg: Arg = Arg.NONE,
     words: tuple[str, ...] = (),
     word_args: Mapping[str, Arg] | None = None,
+    hidden_alias: tuple[str, ...] = (),
 ) -> Callable[[Handler], Handler]:
     assert name.startswith(BUILTIN_PREFIX) and group in GROUPS, name
     aliases = (alias,) if isinstance(alias, str) and alias else tuple(alias)
 
     def register(func: Handler) -> Handler:
-        if name in REGISTRY or any(a in ALIASES or a in REGISTRY for a in aliases):
+        taken = REGISTRY.keys() | ALIASES.keys() | HIDDEN_ALIASES.keys()
+        if name in taken or any(a in taken for a in (*aliases, *hidden_alias)):
             raise ValueError(f"duplicate command {name}")
         REGISTRY[name] = Command(name, aliases, summary, usage or name, group, arg, func, words,
                                  dict(word_args or {}))
         for a in aliases:
             ALIASES[a] = name
+        for a in hidden_alias:
+            HIDDEN_ALIASES[a] = name
         return func
 
     return register
 
 
 def resolve(word: str) -> Command | None:
-    return REGISTRY.get(ALIASES.get(word, word))
+    return REGISTRY.get(ALIASES.get(word) or HIDDEN_ALIASES.get(word, word))
 
 
 def all_words() -> set[str]:
+    """What Tab offers as a first word: hidden aliases are left out."""
     return set(REGISTRY) | set(ALIASES)
 
 

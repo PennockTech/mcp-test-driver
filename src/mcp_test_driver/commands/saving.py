@@ -1,6 +1,6 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""What /app save, /icon save and /skills save share: the -f flag and writing the file (decision 0017)."""
+"""What /app save, /icon save, /resource save and /skills save share: the -f flag and writing the file (decision 0017)."""
 
 from __future__ import annotations
 
