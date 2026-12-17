@@ -151,6 +151,19 @@ UTF-8 octets and says how many it left out, so a large `data:` icon or
 tool list does not flood the terminal; `--trace-limit` and `/trace
 limit` change that, and `0` or `off` shows everything.
 
+Every message is also kept whole in a numbered history, even while
+tracing is off.  `/trace list` shows the history one line per message,
+with the lines you typed between them as `#` comments, like a shell
+history file; `/trace show N` shows one message again, and `/trace save
+N file` writes it, always whole, as one line of JSON for `jq` and other
+tools.  A negative N counts back from the newest, so `-1` is the last
+message; with notifications arriving on their own, list first and save
+by number.  The history keeps up to 1000 messages in 64 MiB
+(`--trace-keep`, `--trace-keep-size`, `/trace keep`).  A message of 1%
+of that size or more is large, and only the newest large one is kept
+whole, so one huge reply never pushes out the small messages around it
+([decision 0020](decisions/0020-trace-history.md)).
+
 ## HTTP transports
 
 - **Streamable HTTP** (2025-03-26 onwards): JSON or SSE replies,

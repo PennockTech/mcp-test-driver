@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import versions
+from . import tracelog, versions
 from .net import NetConfig
 
 if TYPE_CHECKING:
@@ -67,6 +67,13 @@ class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
         return lines
 
 
+def _size_arg(text: str) -> int:
+    try:
+        return tracelog.parse_size(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
 def _era_help() -> str:
     # The date ranges come from the registry, so a new revision updates them.
     handshake, stateless = versions.HANDSHAKE_VERSIONS, versions.STATELESS_VERSIONS
@@ -99,6 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--trace-limit", type=int, default=DEFAULT_TRACE_LIMIT, metavar="OCTETS",
                    help="cut each traced message past this many octets; 0 shows it whole "
                         "(default %(default)s; change with /trace limit)")
+    g.add_argument("--trace-keep", type=int, default=tracelog.DEFAULT_COUNT, metavar="COUNT",
+                   help="keep up to this many messages for /trace list, show and save; 0 keeps none "
+                        "(default %(default)s; change with /trace keep)")
+    g.add_argument("--trace-keep-size", type=_size_arg, default=tracelog.DEFAULT_SIZE, metavar="SIZE",
+                   help="octets the trace history may use, such as 64M or 512k (default 64M); only the "
+                        "newest message of 1%% of this or more is kept whole")
     g.add_argument("-q", "--quiet", action="store_true",
                    help="skip the start-up connection report")
 
@@ -290,6 +303,7 @@ def make_transport(args: argparse.Namespace) -> Transport:
         transport = StdioTransport(target, timeout=timeout)
     transport.trace = args.trace
     set_trace_limit(args.trace_limit)
+    tracelog.HISTORY.configure(count=args.trace_keep, size=args.trace_keep_size)
     return transport
 
 

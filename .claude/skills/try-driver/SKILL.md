@@ -37,6 +37,13 @@ Options go before the target.  Useful ones:
   report goes to stderr.
 - `--elicitation-auto`: answer form elicitations without a prompt.
 
+To inspect a whole message rather than its cut trace line, list the
+history and save the one you want by its number:
+`-c '/trace list 5' -c '/trace save 42 /tmp/msg.json'`, then `jq` it.
+Prefer a number from the list over `-1` (the newest) when notifications
+or server requests can arrive between the lines: `-1` may not be the
+message you think.
+
 A tool with a `tool_scripts` entry can send notifications, server
 requests, MRTR results, task handles, stderr, or exit mid-call.
 

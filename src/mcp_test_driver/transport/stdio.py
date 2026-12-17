@@ -168,8 +168,7 @@ class StdioTransport:
         proc = self._proc
         if proc is None or proc.stdin is None:
             raise TransportError("Not connected")
-        if self.trace:
-            trace_send(payload)
+        trace_send(payload, show=self.trace)
         try:
             proc.stdin.write(_frame(payload))
             proc.stdin.flush()
@@ -285,8 +284,7 @@ class StdioTransport:
             eprint(red(f"Malformed JSON from server: {e}"))
             eprint(red(f"  Raw line: {sanitize(repr(line[:200]))}"))
             return
-        if self.trace:
-            trace_recv(obj)
+        trace_recv(obj, show=self.trace)
         items, is_batch = expand(obj)
         if is_batch:
             self.batches_received += 1

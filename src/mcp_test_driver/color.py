@@ -50,3 +50,11 @@ def green(s: str) -> str:
 
 def eprint(*args: object) -> None:
     print(*args, file=sys.stderr)
+
+
+def cyan_out(s: str) -> str:
+    return _out("36", s)
+
+
+def yellow_out(s: str) -> str:
+    return _out("33", s)

@@ -233,6 +233,70 @@ class TestCommands:
         finally:
             set_trace_limit(DEFAULT_TRACE_LIMIT)
 
+    def test_trace_history_list_show_save(self, make_repl: ReplFactory, tmp_path: Path,
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+        import json
+
+        uri = "file:///big.json"
+        big = "é" * 3000 + "end"
+        r = make_repl({"resource_contents": {uri: [{"uri": uri, "text": big}]}})
+        assert not r.session.transport.trace  # recorded even with tracing off
+        r.handle_line(f"/read {uri}")
+        capsys.readouterr()
+        r.handle_line("/trace list -w 100 2")
+        out = capsys.readouterr().out.splitlines()
+        assert out[0] == f"# /read {uri}"
+        assert ">>> " in out[1] and "resources/read" in out[1]
+        assert "<<< " in out[2] and len(out[2]) == 100 and out[2].endswith("KiB]")
+        r.handle_line("/trace list -w 200 1")
+        assert '"text":"\\u00e9\\u00e9' in capsys.readouterr().out  # escaped, as the live trace shows it
+        r.handle_line("/trace list")  # no tty: 160 columns, everything since connecting
+        out = capsys.readouterr().out.splitlines()
+        assert all(len(line) <= 160 for line in out) and any("initialize" in line for line in out)
+        assert not any(line.startswith("# /trace") for line in out)  # reading the history is not recorded
+
+        r.handle_line("/trace show -1")
+        shown = capsys.readouterr().out
+        assert "more octets]" in shown
+        r.handle_line("/trace show --limit=0 -1")
+        assert "end" in capsys.readouterr().out
+
+        out_file = tmp_path / "msg.json"
+        r.handle_line(f"/trace save -1 {out_file}")
+        saved = json.loads(out_file.read_text(encoding="utf-8"))
+        assert saved["result"]["contents"][0]["text"] == big  # whole, whatever the limits
+        assert "é" in out_file.read_text(encoding="utf-8")  # UTF-8, not escapes
+        assert out_file.read_bytes().endswith(b"}\n") and out_file.read_bytes().count(b"\n") == 1
+        r.handle_line(f"/trace save -1 {out_file}")
+        assert "already exists" in capsys.readouterr().out
+        r.handle_line(f"/trace save -f -2 {out_file}")
+        assert json.loads(out_file.read_text())["method"] == "resources/read"
+
+    def test_trace_history_errors_and_keep(self, make_repl: ReplFactory, tmp_path: Path,
+                                           capsys: pytest.CaptureFixture[str]) -> None:
+        from mcp_test_driver.tracelog import HISTORY
+
+        r = make_repl()
+        r.handle_line("/trace save 9999 x.json")
+        assert "numbered 1 to" in capsys.readouterr().out
+        r.handle_line("/trace save 1")
+        assert "Usage" in capsys.readouterr().out
+        r.handle_line("/trace list -w")
+        assert "Usage" in capsys.readouterr().out
+        r.handle_line("/trace bogus")
+        assert "Unknown /trace option" in capsys.readouterr().out
+        r.handle_line("/trace keep 2 1M")
+        assert HISTORY.count == 2 and HISTORY.size == 1 << 20 and "up to 2 messages" in capsys.readouterr().out
+        r.handle_line("/tools")
+        r.handle_line("/trace list")
+        assert "dropped from the history" in capsys.readouterr().out
+        r.handle_line(f"/trace save 1 {tmp_path / 'gone.json'}")
+        assert "dropped from the history" in capsys.readouterr().out
+        r.handle_line("/trace keep off")
+        assert "off" in capsys.readouterr().out and not HISTORY.enabled
+        r.handle_line("/trace list")
+        assert "history is off" in capsys.readouterr().out
+
     def test_reconnect_relaunches(self, make_repl: ReplFactory) -> None:
         r = make_repl()
         pid = r.session.transport.pid  # type: ignore[attr-defined]

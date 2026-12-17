@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 
 from ..color import cyan, dim, eprint, yellow
 from ..messages import JsonObject, Payload
+from ..tracelog import HISTORY
 
 # Size and timeout limits.
 MAX_LINE_BYTES = 16 * 1024 * 1024  # 16 MiB per JSON-RPC message
@@ -173,7 +174,11 @@ def trace_truncated(limit: int) -> Generator[None]:
 def _cut(text: str) -> str:
     """The text up to the trace limit, saying how much was left out.  The cut is
     for display only: what is cut is no longer valid JSON."""
-    limit = trace_limit()
+    return cut(text, trace_limit())
+
+
+def cut(text: str, limit: int | None) -> str:
+    """The text up to `limit` octets (None: all of it), saying how much was left out."""
     if limit is None:
         return text
     raw = text.encode("utf-8", "surrogatepass")
@@ -183,14 +188,20 @@ def _cut(text: str) -> str:
     return f"{kept}…[{len(raw) - len(kept.encode('utf-8', 'surrogatepass'))} more octets]"
 
 
-def trace_send(payload: Payload, note: str = "") -> None:
-    suffix = f"  {note}" if note else ""
-    eprint(cyan(f">>> {_cut(json.dumps(payload))}{suffix}"))
+def trace_send(payload: Payload, note: str = "", *, show: bool = True) -> None:
+    """Record a sent message in the trace history, and print it if `show`."""
+    HISTORY.record(">>>", payload, note)
+    if show:
+        suffix = f"  {note}" if note else ""
+        eprint(cyan(f">>> {_cut(json.dumps(payload))}{suffix}"))
 
 
-def trace_recv(msg: object, note: str = "") -> None:
-    suffix = f"  {note}" if note else ""
-    eprint(yellow(f"<<< {_cut(json.dumps(msg))}{suffix}"))
+def trace_recv(msg: object, note: str = "", *, show: bool = True) -> None:
+    """Record a received message in the trace history, and print it if `show`."""
+    HISTORY.record("<<<", msg, note)
+    if show:
+        suffix = f"  {note}" if note else ""
+        eprint(yellow(f"<<< {_cut(json.dumps(msg))}{suffix}"))
 
 
 def trace_info(text: str) -> None:

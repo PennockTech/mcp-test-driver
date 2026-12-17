@@ -42,6 +42,18 @@ def _no_personal_token_cache(tmp_path_factory: pytest.TempPathFactory, monkeypat
     monkeypatch.setenv("XDG_STATE_HOME", str(home / "state"))
 
 
+@pytest.fixture(autouse=True)
+def _fresh_trace_history() -> Iterator[None]:
+    """Each test starts with an empty trace history at the default limits."""
+    from mcp_test_driver.tracelog import DEFAULT_COUNT, DEFAULT_SIZE, HISTORY
+
+    HISTORY.configure(count=DEFAULT_COUNT, size=DEFAULT_SIZE)
+    HISTORY.clear()
+    yield
+    HISTORY.configure(count=DEFAULT_COUNT, size=DEFAULT_SIZE)
+    HISTORY.clear()
+
+
 @pytest.fixture
 def fake_stdio(tmp_path: Path) -> Callable[[dict[str, Any]], list[str]]:
     """Return a factory: scenario → command line for a fake stdio server."""

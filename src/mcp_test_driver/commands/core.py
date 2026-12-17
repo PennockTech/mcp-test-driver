@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ..color import dim, red
 from ..sanitize import sanitize
 from ..transport.base import DEFAULT_TRACE_LIMIT, set_trace_limit, trace_limit
 from . import Arg, command
+from .trace_history import NO_TTY_WIDTH, trace_keep, trace_list, trace_save, trace_show
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -34,24 +36,49 @@ def cmd_quit(repl: Repl, rest: str) -> bool:
     return False
 
 
-@command("/trace", alias="/t", group="Session", summary="Toggle JSON-RPC protocol tracing",
+@command("/trace", alias="/t", group="Session", summary="Toggle JSON-RPC protocol tracing; list and save past messages",
          usage="/trace [on|off]          toggle, or turn on or off\n"
                "/trace limit [<n>|off]   cut each traced message past n octets (default "
                f"{DEFAULT_TRACE_LIMIT});\n"
-               "                         off shows it whole",
-         words=("on", "off", "limit"))
+               "                         off shows it whole\n"
+               "/trace list [-w WIDTH] [n]   number the n newest messages (default all), one line\n"
+               "                         each, with the lines typed before them as # comments;\n"
+               f"                         WIDTH defaults to the terminal's, or {NO_TTY_WIDTH}; 0 is uncut\n"
+               "/trace show [--limit=<n>] [<N>]   show message N (default -1, the newest; negative\n"
+               "                         counts back), cut at the trace limit; --limit=0 shows it whole\n"
+               "/trace save [-f] <N> <file>   write message N, always whole, as one line of JSON;\n"
+               "                         -f replaces an existing file, never writing through a symlink\n"
+               "/trace keep [<count> [<size>]]   how many messages, in how many octets (64M, 512k),\n"
+               "                         the history keeps; only the newest message of 1% of the\n"
+               "                         size or more is kept whole; off stops recording.  Messages\n"
+               "                         are recorded even with tracing off",
+         words=("on", "off", "limit", "list", "show", "save", "keep"))
 def cmd_trace(repl: Repl, rest: str) -> None:
-    words = rest.lower().split()
-    if words[:1] == ["limit"]:
-        _trace_limit_cmd(words[1:])
+    words = rest.split()
+    sub = words[0].lower() if words else ""
+    if sub == "limit":
+        _trace_limit_cmd([w.lower() for w in words[1:]])
         return
-    arg = words[0] if words else ""
-    if arg in ("on", "off"):
-        repl.trace_enabled = arg == "on"
-    else:
+    if sub in _HISTORY_CMDS:
+        _HISTORY_CMDS[sub](repl, words[1:])
+        return
+    if sub in ("on", "off"):
+        repl.trace_enabled = sub == "on"
+    elif not sub:
         repl.trace_enabled = not repl.trace_enabled
+    else:
+        print(red(f"Unknown /trace option {sanitize(words[0])!r}; see /help /trace"))
+        return
     repl.session.transport.trace = repl.trace_enabled
     print(dim(f"Protocol tracing {'on' if repl.trace_enabled else 'off'}."))
+
+
+_HISTORY_CMDS: dict[str, Callable[[Repl, list[str]], None]] = {
+    "list": lambda repl, words: trace_list(words),
+    "show": lambda repl, words: trace_show(words),
+    "save": trace_save,
+    "keep": lambda repl, words: trace_keep(words),
+}
 
 
 def _trace_limit_cmd(args: list[str]) -> None:

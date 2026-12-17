@@ -225,6 +225,15 @@ class TestHttpTransport:
         t.send(self._init())
         assert t.receive()["result"]["serverInfo"]["name"] == "fake-server"
 
+    def test_history_recorded_with_trace_off(self, fake_http) -> None:  # noqa: ANN001
+        from mcp_test_driver.tracelog import HISTORY, Message
+
+        t = self._t(fake_http({"http_mode": "sse"}))
+        t.send(self._init())
+        t.receive()
+        kept = [(m.direction, json.loads(m.data or b"").get("id")) for m in HISTORY.entries() if isinstance(m, Message)]
+        assert kept == [(">>>", 1), ("<<<", 1)]
+
     def test_sse_response_carries_all_messages(self, fake_http) -> None:  # noqa: ANN001
         notify = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": 1, "progress": 1}}
         srv = fake_http({

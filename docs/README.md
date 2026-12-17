@@ -39,6 +39,7 @@ new decision supersedes one.
 | [0017](decisions/0017-icons-saved-never-rendered.md) | Icons are linted and saved (same origin only), never rendered; saved files are new files with silent, cleaned provenance attributes. |
 | [0018](decisions/0018-dns-pinning.md) | Each hostname is resolved once per session and pinned to the first address that connects; only `/reconnect resolve` re-resolves. |
 | [0019](decisions/0019-token-cache-opt-in.md) | The OAuth token cache is opt-in (flag, env or config), lives in `$XDG_STATE_HOME`, and holds refresh tokens only, in 0600 files. |
+| [0020](decisions/0020-trace-history.md) | `/trace save` always writes the whole message; the trace history is bounded by one size budget, in which only the newest large message is kept whole. |
 
 Record a new decision when a change sets a rule that later work must
 respect, or reverses one above: copy

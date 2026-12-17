@@ -31,6 +31,7 @@ src/mcp_test_driver/
   net.py         proxy selection, TLS trust, DNS pinning; the only builder of HTTP clients
   cards.py       Server Cards and AI Catalogs: checks and the /server-card, --server-card report
   icons.py       icon lint (type and size from the bytes, origin) and same-origin loading
+  tracelog.py    the trace history: recent messages kept whole and numbered, for /trace list|show|save
   provenance.py  writing new or replacement files, with provenance attributes (xdg, macOS quarantine)
   auth_diag.py   OAuth discovery (PRM, AS metadata) and its checks
   oauth.py       OAuth client: PKCE, CIMD/DCR, refresh, step-up

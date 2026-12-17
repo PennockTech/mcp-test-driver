@@ -247,8 +247,7 @@ class HttpTransport:
 
     def send(self, payload: Payload, *, headers: Mapping[str, str] | None = None) -> None:
         body = json.dumps(payload, separators=(",", ":")).encode()
-        if self.trace:
-            trace_send(payload)
+        trace_send(payload, show=self.trace)
         origin = "POST"
         request_id = None
         if isinstance(payload, dict) and isinstance(payload.get("method"), str):
@@ -317,9 +316,8 @@ class HttpTransport:
                 messages, _ = expand(json.loads(body))
             except (json.JSONDecodeError, UnicodeDecodeError):
                 pass
-        if self.trace and messages:
-            for m in messages:
-                trace_recv(m, f"(HTTP {status})")
+        for m in messages:
+            trace_recv(m, f"(HTTP {status})", show=self.trace)
         headers = dict(resp.headers)
         if status == 404 and self._session_id:
             self._session_id = None
@@ -343,8 +341,7 @@ class HttpTransport:
         self._enqueue(obj)
 
     def _enqueue(self, obj: Any) -> None:
-        if self.trace:
-            trace_recv(obj)
+        trace_recv(obj, show=self.trace)
         items, is_batch = expand(obj)
         if is_batch:
             self.batches_received += 1

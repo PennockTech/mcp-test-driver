@@ -41,8 +41,9 @@ from urllib.parse import quote, urlsplit
 
 PUBLISHER = "mcp-test-driver"
 COMMENT = "Server-supplied content saved by mcp-test-driver; treat it as untrusted."
-# The only types recorded: those identified from the bytes themselves (icons.sniff).
-MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+# The only types recorded: those identified from the bytes themselves (icons.sniff),
+# and the JSON we serialize ourselves for /trace save.
+MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "application/json"})
 MAX_URL = 2048
 _PATH_SAFE = "/%:@!$&'()*+,;=-._~"
 

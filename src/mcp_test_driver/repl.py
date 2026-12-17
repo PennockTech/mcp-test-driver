@@ -22,6 +22,7 @@ from .parse import parse_args
 from .protocol import McpError, RequestCancelled
 from .render import render_error, render_response
 from .sanitize import sanitize
+from .tracelog import HISTORY
 from .transport import AuthRequiredError, SessionExpiredError, TransportError
 from .transport.params import param_headers
 from .versions import Feature
@@ -209,9 +210,11 @@ class Repl:
         parts = line.split(None, 1)
         word = parts[0]
         rest = parts[1] if len(parts) > 1 else ""
+        cmd = commands.resolve(word) if word.startswith(commands.BUILTIN_PREFIX) else None
+        if cmd is None or cmd.name != "/trace":  # reading the history should not fill it
+            HISTORY.comment(line)
         try:
             if word.startswith(commands.BUILTIN_PREFIX):
-                cmd = commands.resolve(word)
                 if cmd is None:
                     print(red(f"Unknown command: {sanitize(word)}"))
                     print(dim('Type "/help" for usage.'))
