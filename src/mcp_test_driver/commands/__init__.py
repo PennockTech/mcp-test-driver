@@ -35,6 +35,7 @@ class Arg(StrEnum):
     TOOL = "tool"
     PROMPT = "prompt"
     RESOURCE = "resource"
+    RESOURCE_TARGET = "resource_target"  # a listed URI, or a resource's unambiguous name
     COMMAND = "command"
     METHOD = "method"
     LEVEL = "level"

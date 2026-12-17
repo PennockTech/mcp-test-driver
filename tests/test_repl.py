@@ -185,6 +185,28 @@ class TestCommands:
         r.handle_line("/resource save file:///a")
         assert "Usage" in capsys.readouterr().out
 
+    def test_resource_save_by_name(self, make_repl: ReplFactory, tmp_path: Path,
+                                   capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({
+            "capabilities": {"tools": {}, "resources": {}},
+            "resources": [{"uri": "ui://s/get-me", "name": "get_me_ui"},
+                          {"uri": "file:///one", "name": "dup"}, {"uri": "file:///two", "name": "dup"},
+                          {"uri": "file:///shadow", "name": "ui://s/get-me"}],
+            "resource_contents": {"ui://s/get-me": [{"uri": "ui://s/get-me", "text": "me"}],
+                                  "file:///one": [{"uri": "file:///one", "text": "1"}],
+                                  "file:///shadow": [{"uri": "file:///shadow", "text": "shadow"}]},
+        })
+        r.handle_line(f"/resource save get_me_ui {tmp_path / 'a'}")
+        assert (tmp_path / "a").read_text() == "me"
+        r.handle_line(f"/resource save ui://s/get-me {tmp_path / 'b'}")
+        assert (tmp_path / "b").read_text() == "me"  # a listed URI beats a name that looks like it
+        capsys.readouterr()
+        r.handle_line(f"/resource save dup {tmp_path / 'c'}")
+        out = capsys.readouterr().out
+        assert "2 resources are named 'dup'" in out and "file:///two" in out and not (tmp_path / "c").exists()
+        r.handle_line(f"/resource save file:///one {tmp_path / 'd'}")
+        assert (tmp_path / "d").read_text() == "1"
+
     def test_send_and_notify(self, make_repl: ReplFactory, log_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()
         r.handle_line('/send tools/call {"name": "echo", "arguments": {"x": 1}}')

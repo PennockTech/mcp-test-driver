@@ -131,8 +131,9 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
 - **Saved files** carry the usual "downloaded from" attributes where the
   filesystem keeps them (`user.xdg.origin.url` and friends on Linux,
   Where From and quarantine on macOS), so file managers show where they
-  came from.  `/resource save [-f] <uri> <file>` writes any resource
-  the same way: text as UTF-8, a blob decoded to its bytes.  No save
+  came from.  `/resource save [-f] <uri|name> <file>` writes any
+  resource the same way: text as UTF-8, a blob decoded to its bytes.  A
+  name works when only one listed resource has it.  No save
   command writes through a symlink: without `-f` it refuses, and with
   `-f` it replaces the link itself.
 - **Skills**: `/skills` lists them with their files; `/skills read`

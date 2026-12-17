@@ -36,6 +36,19 @@ def app_uri(tool: dict[str, Any]) -> str | None:
     return uri if isinstance(uri, str) else None
 
 
+def resource_names(resources: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Each listed resource name with the URIs that carry it.
+
+    The spec does not make names unique, so a name may stand for several
+    resources; callers use it only when it stands for one."""
+    names: dict[str, list[str]] = {}
+    for r in resources:
+        name, uri = r.get("name"), r.get("uri")
+        if isinstance(name, str) and name and isinstance(uri, str):
+            names.setdefault(name, []).append(uri)
+    return names
+
+
 @dataclass(frozen=True)
 class Facility:
     name: str

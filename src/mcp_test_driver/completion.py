@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from . import commands, versions
-from .features import APP_MIME, app_uri
+from .features import APP_MIME, app_uri, resource_names
 from .sanitize import sanitize
 
 
@@ -69,6 +69,8 @@ class CompletionState:
     arg_descriptions: dict[str, str] = field(default_factory=dict)
     all_first_words: set[str] = field(default_factory=set)
     resource_uris: list[str] = field(default_factory=list)
+    # What /resource save takes: the URIs, and each name that picks out exactly one resource.
+    resource_targets: list[str] = field(default_factory=list)
     prompt_names: list[str] = field(default_factory=list)
     prompt_args: dict[str, list[str]] = field(default_factory=dict)
     # What /app save takes: tools that render a ui:// resource, and app resources.
@@ -138,6 +140,10 @@ class CompletionState:
         state.resource_uris = [
             sanitize(str(r.get("uri"))) for r in resources or [] if isinstance(r, dict) and r.get("uri")
         ]
+        state.resource_targets = state.resource_uris + [
+            n for n, uris in resource_names(resources or []).items()
+            if len(uris) == 1 and n not in state.resource_uris and n == sanitize(n) and not any(c.isspace() for c in n)
+        ]
         state.app_targets += [
             sanitize(str(r.get("uri"))) for r in resources or []
             if isinstance(r, dict) and r.get("uri") and str(r.get("mimeType", "")).startswith(APP_MIME)
@@ -174,6 +180,8 @@ def _pool(arg: commands.Arg, state: CompletionState) -> Collection[str]:
             return state.prompt_names
         case commands.Arg.RESOURCE:
             return state.resource_uris
+        case commands.Arg.RESOURCE_TARGET:
+            return state.resource_targets
         case commands.Arg.COMMAND:
             return state.all_first_words
         case commands.Arg.LEVEL:

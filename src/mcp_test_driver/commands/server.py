@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim, red, yellow
+from ..features import resource_names
 from ..helptext import annotation_tags, show_tool_help
 from ..messages import as_obj
 from ..parse import parse_args
@@ -87,11 +88,12 @@ def _print_resource_like(items: list[dict[str, Any]], uri_key: str) -> None:
     arg=Arg.NONE,
     summary="List resources, or save one to a file",
     usage="/resource [list]        list resources\n"
-          "/resource save [-f] <uri> <file>   write the resource's content to a new file:\n"
+          "/resource save [-f] <uri|name> <file>   write the resource's content to a new file;\n"
+          "                         a name works when only one listed resource has it:\n"
           "                         text as UTF-8, a blob decoded to its bytes;\n"
           "                         -f replaces an existing file, never writing through a symlink",
     words=("list", "save"),
-    word_args={"save": Arg.RESOURCE},
+    word_args={"save": Arg.RESOURCE_TARGET},
 )
 def cmd_resource(repl: Repl, rest: str) -> None:
     words = rest.split()
@@ -100,9 +102,11 @@ def cmd_resource(repl: Repl, rest: str) -> None:
         return
     force, args = save_args(words[1:])
     if words[0] != "save" or len(args) != 2:
-        print(red("Usage: /resource [list] | /resource save [-f] <uri> <file>"))
+        print(red("Usage: /resource [list] | /resource save [-f] <uri|name> <file>"))
         return
-    _save_resource(repl, args[0], Path(args[1]), force=force)
+    uri = _resource_uri(repl, args[0])
+    if uri is not None:
+        _save_resource(repl, uri, Path(args[1]), force=force)
 
 
 def _list_resources(repl: Repl) -> None:
@@ -111,6 +115,23 @@ def _list_resources(repl: Repl) -> None:
         print(dim("No resources available."))
         return
     _print_resource_like(items, "uri")
+
+
+def _resource_uri(repl: Repl, target: str) -> str | None:
+    """The URI a save target means: a listed URI wins, then a name only one resource has.
+
+    Anything else is sent as typed, since a server may serve URIs it does not
+    list (from a template, say).  None, after saying why, for an ambiguous name."""
+    resources = repl.cache.ensure(repl.session, "resources")
+    if any(r.get("uri") == target for r in resources):
+        return target
+    uris = resource_names(resources).get(target, [])
+    if len(uris) > 1:
+        print(red(f"{len(uris)} resources are named {sanitize(target)!r}; give the URI of the one to save:"))
+        for u in uris:
+            print(f"  {sanitize(u)}")
+        return None
+    return uris[0] if uris else target
 
 
 def _save_resource(repl: Repl, uri: str, path: Path, *, force: bool) -> None:
