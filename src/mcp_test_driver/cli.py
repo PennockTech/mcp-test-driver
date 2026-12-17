@@ -87,6 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=_HelpFormatter,
     )
     from . import __version__
+    from .transport.base import DEFAULT_TRACE_LIMIT
 
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
@@ -95,6 +96,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="show JSON-RPC traffic (default)")
     g.add_argument("--no-trace", dest="trace", action="store_false",
                    help="hide JSON-RPC traffic at start-up (toggle with /trace)")
+    g.add_argument("--trace-limit", type=int, default=DEFAULT_TRACE_LIMIT, metavar="OCTETS",
+                   help="cut each traced message past this many octets; 0 shows it whole "
+                        "(default %(default)s; change with /trace limit)")
     g.add_argument("-q", "--quiet", action="store_true",
                    help="skip the start-up connection report")
 
@@ -259,6 +263,7 @@ def main(argv: list[str] | None = None) -> None:
 
 def make_transport(args: argparse.Namespace) -> Transport:
     from .transport import DEFAULT_TIMEOUT, HttpTransport, StdioTransport
+    from .transport.base import set_trace_limit
     from .transport.http_sse import HttpSseTransport
 
     target: list[str] = args.target
@@ -284,6 +289,7 @@ def make_transport(args: argparse.Namespace) -> Transport:
                   "to the server via its environment.", file=sys.stderr)
         transport = StdioTransport(target, timeout=timeout)
     transport.trace = args.trace
+    set_trace_limit(args.trace_limit)
     return transport
 
 

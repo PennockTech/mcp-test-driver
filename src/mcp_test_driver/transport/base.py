@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -136,18 +137,64 @@ class Transport(Protocol):
     def reconnect(self) -> None: ...
 
 
+# Each traced message is cut after this many octets, so a big data: icon,
+# app body or tool list does not flood the terminal.  Module-wide rather
+# than per transport because replies can be traced on reader threads and
+# after a transport switch.  None traces everything in full.
+DEFAULT_TRACE_LIMIT = 1024
+_trace_limit: int | None = DEFAULT_TRACE_LIMIT
+# A tighter limit for the duration of one command (see trace_truncated).
+_trace_override: int | None = None
+
+
+def set_trace_limit(limit: int | None) -> None:
+    """Cut each traced message past `limit` octets from now on; None or 0 shows it whole."""
+    global _trace_limit
+    _trace_limit = limit if limit and limit > 0 else None
+
+
+def trace_limit() -> int | None:
+    """The limit in force now: the tighter of the configured one and any override."""
+    limits = [n for n in (_trace_limit, _trace_override) if n is not None]
+    return min(limits, default=None)
+
+
+@contextmanager
+def trace_truncated(limit: int) -> Generator[None]:
+    """Trace messages (a saved file's body, say) only up to `limit` octets."""
+    global _trace_override
+    previous, _trace_override = _trace_override, limit
+    try:
+        yield
+    finally:
+        _trace_override = previous
+
+
+def _cut(text: str) -> str:
+    """The text up to the trace limit, saying how much was left out.  The cut is
+    for display only: what is cut is no longer valid JSON."""
+    limit = trace_limit()
+    if limit is None:
+        return text
+    raw = text.encode("utf-8", "surrogatepass")
+    if len(raw) <= limit:
+        return text
+    kept = raw[:limit].decode("utf-8", "ignore")  # drop a split character, never mangle one
+    return f"{kept}…[{len(raw) - len(kept.encode('utf-8', 'surrogatepass'))} more octets]"
+
+
 def trace_send(payload: Payload, note: str = "") -> None:
     suffix = f"  {note}" if note else ""
-    eprint(cyan(f">>> {json.dumps(payload)}{suffix}"))
+    eprint(cyan(f">>> {_cut(json.dumps(payload))}{suffix}"))
 
 
 def trace_recv(msg: object, note: str = "") -> None:
     suffix = f"  {note}" if note else ""
-    eprint(yellow(f"<<< {json.dumps(msg)}{suffix}"))
+    eprint(yellow(f"<<< {_cut(json.dumps(msg))}{suffix}"))
 
 
 def trace_info(text: str) -> None:
-    eprint(dim(f"--- {text}"))
+    eprint(dim(f"--- {_cut(text)}"))
 
 
 _SECRET_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-cookie"}

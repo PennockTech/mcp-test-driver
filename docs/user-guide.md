@@ -117,7 +117,10 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
 - **MCP Apps**: `/app` lists tools with a UI resource; `/app save`
   writes the HTML to a new file; `/app save -f` replaces an existing
   one.  It is never rendered in the terminal; open it in a sandboxed
-  browser profile.
+  browser profile.  While saving, the traffic trace cuts each message
+  past 200 octets, even with the trace limit off, since the full text
+  is in the file.  Tab completes
+  the app names, and fills in the only one when there is just one.
 - **Icons**: icons in `serverInfo`, on tools, resources and prompts, and
   in a Server Card are checked against the schema and, for `data:`
   icons, against their own bytes.  `/icon` lists them and
@@ -143,7 +146,10 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
 negotiated revision.  `/raw` sends text exactly as typed, valid or not.
 `/meta` and `/header` set `_meta` fields and HTTP headers that stay on
 every request.  `/last` shows the last response as raw JSON; `/trace`
-toggles display of all traffic.
+toggles display of all traffic.  The trace cuts each message past 1024
+UTF-8 octets and says how many it left out, so a large `data:` icon or
+tool list does not flood the terminal; `--trace-limit` and `/trace
+limit` change that, and `0` or `off` shows everything.
 
 ## HTTP transports
 

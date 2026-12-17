@@ -217,6 +217,22 @@ class TestCommands:
         r.handle_line("/trace")
         assert not r.session.transport.trace
 
+    def test_trace_limit(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
+        from mcp_test_driver.transport.base import DEFAULT_TRACE_LIMIT, set_trace_limit, trace_limit
+
+        r = make_repl()
+        try:
+            r.handle_line("/trace limit")
+            assert f"past {DEFAULT_TRACE_LIMIT} octets" in capsys.readouterr().out
+            r.handle_line("/trace limit 300")
+            assert trace_limit() == 300 and r.session.transport.trace is not None
+            r.handle_line("/trace limit off")
+            assert trace_limit() is None and "shown whole" in capsys.readouterr().out
+            r.handle_line("/trace limit lots")
+            assert "Usage" in capsys.readouterr().out and trace_limit() is None
+        finally:
+            set_trace_limit(DEFAULT_TRACE_LIMIT)
+
     def test_reconnect_relaunches(self, make_repl: ReplFactory) -> None:
         r = make_repl()
         pid = r.session.transport.pid  # type: ignore[attr-defined]

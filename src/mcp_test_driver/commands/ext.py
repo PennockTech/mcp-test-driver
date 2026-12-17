@@ -20,7 +20,7 @@ from ..sanitize import safe_json, sanitize, sanitize_any
 from ..tasks import TASKS_EXTENSION, print_task
 from ..versions import Feature
 from . import Arg, command
-from .saving import save_args, save_to_file
+from .saving import quiet_trace, save_args, save_to_file
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -151,6 +151,7 @@ def cmd_tasks(repl: Repl, rest: str) -> None:
           "/app save [-f] <tool|uri> <file>   write the HTML to a new file (it is untrusted);\n"
           "                         -f replaces an existing file, never writing through a symlink",
     words=("save",),
+    word_args={"save": Arg.APP},
 )
 def cmd_app(repl: Repl, rest: str) -> None:
     words = rest.split()
@@ -176,7 +177,8 @@ def cmd_app(repl: Repl, rest: str) -> None:
     target, path = args[0], Path(args[1])
     real = repl.cache.completion.real_tool_name(target)
     uri = next((u for t in tools if t.get("name") == real and (u := app_uri(t))), target)
-    result = repl.session.call("resources/read", {"uri": uri})
+    with quiet_trace():
+        result = repl.session.call("resources/read", {"uri": uri})
     contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
     html = next((c for c in contents if isinstance(c.get("text"), str)), None)
     if html is None:

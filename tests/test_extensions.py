@@ -127,6 +127,22 @@ class TestApps:
         r.handle_line(f"/app save ui://demo/bad {tmp_path / 'b.html'}")
         assert any(f.code == "app-mime" for f in r.session.findings)
 
+    def test_save_trace_is_truncated(self, make: Factory, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        body = "<html>" + "é" * 5000 + "</html>"
+        r = make({**self.SCEN, "resource_contents": {self.UI: [
+            {"uri": self.UI, "mimeType": "text/html;profile=mcp-app", "text": body}]}})
+        r.session.transport.trace = True
+        capsys.readouterr()
+        out = tmp_path / "big.html"
+        r.handle_line(f"/app save chart {out}")
+        err = capsys.readouterr().err
+        assert out.read_text() == body
+        traced = next(line for line in err.splitlines() if "<<<" in line and '"id"' in line and "more octets" in line)
+        assert len(traced[traced.index("<<< ") + 4:traced.index("…[")]) == 200
+        r.handle_line(f"/read {self.UI}")
+        traced = next(line for line in capsys.readouterr().err.splitlines() if "<<<" in line and "more octets" in line)
+        assert len(traced[traced.index("<<< ") + 4:traced.index("…[")]) == 1024  # outside a save
+
 
 class TestSkills:
     def _scenario(self, text: str, listed: str) -> dict[str, Any]:

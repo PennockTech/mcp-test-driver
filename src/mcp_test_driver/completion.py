@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from . import commands, versions
+from .features import APP_MIME, app_uri
 from .sanitize import sanitize
 
 
@@ -70,6 +71,8 @@ class CompletionState:
     resource_uris: list[str] = field(default_factory=list)
     prompt_names: list[str] = field(default_factory=list)
     prompt_args: dict[str, list[str]] = field(default_factory=dict)
+    # What /app save takes: tools that render a ui:// resource, and app resources.
+    app_targets: list[str] = field(default_factory=list)
 
     @classmethod
     def from_tools(
@@ -88,6 +91,8 @@ class CompletionState:
             if not name:
                 continue
             state.tool_names.add(name)
+            if app_uri(t):
+                state.app_targets.append(name)
             state.tool_real_names[name] = raw_name
             state.tool_defs[name] = t
             state.tool_descriptions[name] = sanitize(str(t.get("description", "")))
@@ -131,6 +136,10 @@ class CompletionState:
         state.resource_uris = [
             sanitize(str(r.get("uri"))) for r in resources or [] if isinstance(r, dict) and r.get("uri")
         ]
+        state.app_targets += [
+            sanitize(str(r.get("uri"))) for r in resources or []
+            if isinstance(r, dict) and r.get("uri") and str(r.get("mimeType", "")).startswith(APP_MIME)
+        ]
         state.all_first_words = commands.all_words() | state.tool_names
         return state
 
@@ -155,23 +164,43 @@ def _enum_values(prop: dict[str, Any]) -> list[str]:
 _LOG_LEVELS = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
 
 
-def _arg_matches(cmd: commands.Command, state: CompletionState, text: str) -> list[str]:
-    match cmd.arg:
+def _pool(arg: commands.Arg, state: CompletionState) -> Collection[str]:
+    match arg:
         case commands.Arg.TOOL:
-            pool: Collection[str] = state.tool_names
+            return state.tool_names
         case commands.Arg.PROMPT:
-            pool = state.prompt_names
+            return state.prompt_names
         case commands.Arg.RESOURCE:
-            pool = state.resource_uris
+            return state.resource_uris
         case commands.Arg.COMMAND:
-            pool = state.all_first_words
+            return state.all_first_words
         case commands.Arg.LEVEL:
-            pool = _LOG_LEVELS
+            return _LOG_LEVELS
         case commands.Arg.METHOD:
-            pool = _ALL_CLIENT_METHODS
+            return _ALL_CLIENT_METHODS
+        case commands.Arg.APP:
+            return state.app_targets
         case _:
-            pool = []
-    return sorted({*pool, *cmd.words} if cmd.words else set(pool))
+            return []
+
+
+def _arg_matches(cmd: commands.Command, state: CompletionState, text: str) -> list[str]:
+    matches = sorted(m for m in {*_pool(cmd.arg, state), *cmd.words} if m.startswith(text))
+    if len(matches) == 1 and (then := cmd.word_args.get(matches[0])):
+        # `/app sav<Tab>` with one app goes straight to `/app save that_app `.  The
+        # space is ours: Python's readline appends none, and a file name comes next.
+        following = sorted(set(_pool(then, state)))
+        if len(following) == 1:
+            return [f"{matches[0]} {following[0]} "]
+    return matches
+
+
+def _word_arg_matches(cmd: commands.Command, state: CompletionState, args: list[str], text: str) -> list[str]:
+    """Complete the argument after a subcommand word, skipping its -flags."""
+    then = cmd.word_args.get(args[0])
+    if then is None or any(not a.startswith("-") for a in args[1:]):
+        return []
+    return sorted(m for m in set(_pool(then, state)) if m.startswith(text))
 
 
 _ALL_CLIENT_METHODS = frozenset().union(
@@ -197,7 +226,9 @@ def make_completer(state: CompletionState):  # noqa: ANN201
             cmd = commands.resolve(first)
             if cmd is not None:
                 if len(before) == 1:
-                    matches = [m for m in _arg_matches(cmd, state, text) if m.startswith(text)]
+                    matches = _arg_matches(cmd, state, text)
+                elif before[1] in cmd.word_args:
+                    matches = _word_arg_matches(cmd, state, before[1:], text)
                 elif cmd.arg == commands.Arg.PROMPT and before[1] in state.prompt_args:
                     matches = [a for a in state.prompt_args[before[1]] if a.startswith(text)]
                 else:

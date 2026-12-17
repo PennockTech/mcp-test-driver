@@ -487,3 +487,55 @@ class TestHttpStreams:
         with pytest.raises(HttpStatusError) as ei:
             t.open_listen_stream()
         assert ei.value.status == 405
+
+
+
+class TestTraceTruncation:
+    def test_whole_message_cut_on_character_boundary(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from mcp_test_driver.transport.base import trace_recv, trace_truncated
+
+        # Many short strings, none long on its own: the line as a whole is what is cut.
+        msg = {"result": {"tools": [{"name": f"t{i}", "description": "short"} for i in range(50)]}}
+        whole = json.dumps(msg)
+        with trace_truncated(120):
+            trace_recv(msg, "(HTTP 200)")
+        assert whole[:120] + f"…[{len(whole) - 120} more octets]  (HTTP 200)" in capsys.readouterr().err
+        trace_recv(msg)  # outside the save, the default 1024 applies
+        assert whole[:1024] + f"…[{len(whole) - 1024} more octets]" in capsys.readouterr().err
+
+    def test_short_messages_untouched(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from mcp_test_driver.transport.base import trace_info, trace_send, trace_truncated
+
+        payload = {"jsonrpc": "2.0", "id": 7, "method": "resources/read", "params": {"uri": "ui://a"}}
+        with trace_truncated(200):
+            trace_send(payload)
+            trace_info("HTTP 200 application/json")
+        err = capsys.readouterr().err
+        assert json.dumps(payload) in err and "more octets" not in err
+
+    def test_multibyte_character_not_split(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from mcp_test_driver.transport.base import trace_info, trace_truncated
+
+        with trace_truncated(5):
+            trace_info("ab€€")  # 2 + 3 + 3 octets; the second € would be split
+        assert "--- ab€…[3 more octets]" in capsys.readouterr().err
+
+    def test_configured_limit(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from mcp_test_driver.transport.base import (
+            DEFAULT_TRACE_LIMIT, set_trace_limit, trace_limit, trace_recv, trace_truncated)
+
+        msg = {"result": {"text": "a" * 5000}}
+        whole = json.dumps(msg)
+        try:
+            trace_recv(msg)
+            assert f"[{len(whole) - DEFAULT_TRACE_LIMIT} more octets]" in capsys.readouterr().err
+            set_trace_limit(0)
+            trace_recv(msg)
+            assert whole in capsys.readouterr().err
+            with trace_truncated(200):  # a save still cuts when the general limit is off
+                assert trace_limit() == 200
+            set_trace_limit(100)
+            with trace_truncated(200):  # and the tighter of the two wins
+                assert trace_limit() == 100
+        finally:
+            set_trace_limit(DEFAULT_TRACE_LIMIT)

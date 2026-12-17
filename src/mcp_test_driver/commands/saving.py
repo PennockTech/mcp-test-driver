@@ -4,11 +4,21 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from ..color import red
 from ..provenance import Provenance, replace_file, save_new_file
 from ..sanitize import sanitize
+from ..transport.base import trace_truncated
+
+# A saved body goes to the file, so its trace only needs enough to recognise it.
+SAVE_TRACE_LIMIT = 200
+
+
+def quiet_trace() -> AbstractContextManager[None]:
+    """Trace a save's messages cut to SAVE_TRACE_LIMIT octets."""
+    return trace_truncated(SAVE_TRACE_LIMIT)
 
 
 def save_args(words: list[str]) -> tuple[bool, list[str]]:

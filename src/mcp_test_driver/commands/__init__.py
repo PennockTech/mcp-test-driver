@@ -8,8 +8,8 @@ register themselves with @command; importing this package loads them all.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -38,6 +38,7 @@ class Arg(StrEnum):
     COMMAND = "command"
     METHOD = "method"
     LEVEL = "level"
+    APP = "app"
     FREE = "free"
 
 
@@ -59,6 +60,8 @@ class Command:
     func: Handler
     # Literal words accepted as the first argument (completed with Tab).
     words: tuple[str, ...] = ()
+    # What follows one of those words (after any -flags), for Tab.
+    word_args: Mapping[str, Arg] = field(default_factory=dict)
 
 
 REGISTRY: dict[str, Command] = {}
@@ -74,6 +77,7 @@ def command(
     usage: str = "",
     arg: Arg = Arg.NONE,
     words: tuple[str, ...] = (),
+    word_args: Mapping[str, Arg] | None = None,
 ) -> Callable[[Handler], Handler]:
     assert name.startswith(BUILTIN_PREFIX) and group in GROUPS, name
     aliases = (alias,) if isinstance(alias, str) and alias else tuple(alias)
@@ -81,7 +85,8 @@ def command(
     def register(func: Handler) -> Handler:
         if name in REGISTRY or any(a in ALIASES or a in REGISTRY for a in aliases):
             raise ValueError(f"duplicate command {name}")
-        REGISTRY[name] = Command(name, aliases, summary, usage or name, group, arg, func, words)
+        REGISTRY[name] = Command(name, aliases, summary, usage or name, group, arg, func, words,
+                                 dict(word_args or {}))
         for a in aliases:
             ALIASES[a] = name
         return func

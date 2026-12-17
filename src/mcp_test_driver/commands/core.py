@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..color import dim, red
 from ..sanitize import sanitize
+from ..transport.base import DEFAULT_TRACE_LIMIT, set_trace_limit, trace_limit
 from . import Arg, command
 
 if TYPE_CHECKING:
@@ -34,15 +35,33 @@ def cmd_quit(repl: Repl, rest: str) -> bool:
 
 
 @command("/trace", alias="/t", group="Session", summary="Toggle JSON-RPC protocol tracing",
-         usage="/trace [on|off]", words=("on", "off"))
+         usage="/trace [on|off]          toggle, or turn on or off\n"
+               "/trace limit [<n>|off]   cut each traced message past n octets (default "
+               f"{DEFAULT_TRACE_LIMIT});\n"
+               "                         off shows it whole",
+         words=("on", "off", "limit"))
 def cmd_trace(repl: Repl, rest: str) -> None:
-    arg = rest.strip().lower()
+    words = rest.lower().split()
+    if words[:1] == ["limit"]:
+        _trace_limit_cmd(words[1:])
+        return
+    arg = words[0] if words else ""
     if arg in ("on", "off"):
         repl.trace_enabled = arg == "on"
     else:
         repl.trace_enabled = not repl.trace_enabled
     repl.session.transport.trace = repl.trace_enabled
     print(dim(f"Protocol tracing {'on' if repl.trace_enabled else 'off'}."))
+
+
+def _trace_limit_cmd(args: list[str]) -> None:
+    if len(args) > 1 or (args and args[0] != "off" and not args[0].isdigit()):
+        print(red("Usage: /trace limit [<n>|off]"))
+        return
+    if args:
+        set_trace_limit(None if args[0] == "off" else int(args[0]))
+    limit = trace_limit()
+    print(dim(f"Traced messages are cut past {limit} octets." if limit else "Traced messages are shown whole."))
 
 
 @command("/reconnect", alias="/rc", group="Session",

@@ -232,6 +232,27 @@ class TestMakeCompleter:
         state = CompletionState.from_tools(tools)
         assert state.arg_enums["t:c"] == ["r", "g"]
 
+    def test_app_save_targets(self) -> None:
+        app = {"name": "create_foo", "inputSchema": {"type": "object"}, "_meta": {"ui": {"resourceUri": "ui://foo"}}}
+        res = [{"uri": "ui://bar", "mimeType": "text/html;profile=mcp-app"}, {"uri": "file:///x"}]
+        state = CompletionState.from_tools([*SAMPLE_TOOLS, app], resources=res)
+        assert _complete(state, "/app save ") == ["create_foo", "ui://bar"]
+        assert _complete(state, "/app save -f c") == ["create_foo"]
+        assert _complete(state, "/app save create_foo ") == []
+        assert _complete(state, "/app sav") == ["save"]  # two targets: no shortcut
+
+    def test_app_save_single_target_fills_in(self) -> None:
+        app = {"name": "create_foo", "inputSchema": {"type": "object"}, "_meta": {"ui": {"resourceUri": "ui://foo"}}}
+        state = CompletionState.from_tools([*SAMPLE_TOOLS, app])
+        assert _complete(state, "/app sav") == ["save create_foo "]
+        assert _complete(state, "/app ") == ["save create_foo "]
+        assert _complete(state, "/app save ") == ["create_foo"]
+
+    def test_app_save_without_apps(self) -> None:
+        state = CompletionState.from_tools(SAMPLE_TOOLS)
+        assert _complete(state, "/app sav") == ["save"]
+        assert _complete(state, "/app save ") == []
+
     def test_real_name_mapping(self) -> None:
         state = CompletionState.from_tools([{"name": "my tool", "inputSchema": {"type": "object"}}])
         assert state.real_tool_name("my_tool") == "my tool"
