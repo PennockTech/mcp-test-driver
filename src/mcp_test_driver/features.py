@@ -67,7 +67,7 @@ def facilities(session: McpSession, lists: dict[str, list[dict[str, Any]]],
                    "/list, /describe, /task")]
 
     res = _listed("resources", "resources" in caps, resources, _count(len(resources or []), "resource"),
-                  "/resources, /templates, /read")
+                  "/resource, /templates, /read")
     if templates:
         res = Facility(res.name, "yes", ", ".join(filter(None, [res.detail, _count(len(templates), "template")])),
                        res.commands)

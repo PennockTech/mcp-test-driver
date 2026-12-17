@@ -253,6 +253,18 @@ class TestMakeCompleter:
         assert _complete(state, "/app sav") == ["save"]
         assert _complete(state, "/app save ") == []
 
+    def test_resource_save_uris(self) -> None:
+        res = [{"uri": "file:///x"}, {"uri": "file:///y"}]
+        state = CompletionState.from_tools(SAMPLE_TOOLS, resources=res)
+        assert _complete(state, "/resource ") == ["list", "save"]
+        assert _complete(state, "/resource save -f file:///x") == ["file:///x"]
+        assert _complete(state, "/resource save ") == ["file:///x", "file:///y"]
+
+    def test_hidden_alias_not_offered(self) -> None:
+        state = CompletionState.from_tools(SAMPLE_TOOLS)
+        assert _complete(state, "/resou") == ["/resource"]
+        assert commands.resolve("/resources") is commands.REGISTRY["/resource"]
+
     def test_real_name_mapping(self) -> None:
         state = CompletionState.from_tools([{"name": "my tool", "inputSchema": {"type": "object"}}])
         assert state.real_tool_name("my_tool") == "my tool"

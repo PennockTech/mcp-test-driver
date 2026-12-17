@@ -4,16 +4,21 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim, red, yellow
 from ..helptext import annotation_tags, show_tool_help
+from ..messages import as_obj
 from ..parse import parse_args
+from ..provenance import Provenance
 from ..render import render_result
 from ..sanitize import sanitize, sanitize_any
 from . import Arg, command, display_tool_name
+from .saving import quiet_trace, save_args, save_to_file
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -74,13 +79,72 @@ def _print_resource_like(items: list[dict[str, Any]], uri_key: str) -> None:
             print(f"    {dim(sanitize_any(r['description']))}")
 
 
-@command("/resources", alias="/lr", group="Resources", summary="List resources")
-def cmd_resources(repl: Repl, rest: str) -> None:
+@command(
+    "/resource",
+    alias="/lr",
+    hidden_alias=("/resources",),
+    group="Resources",
+    arg=Arg.NONE,
+    summary="List resources, or save one to a file",
+    usage="/resource [list]        list resources\n"
+          "/resource save [-f] <uri> <file>   write the resource's content to a new file:\n"
+          "                         text as UTF-8, a blob decoded to its bytes;\n"
+          "                         -f replaces an existing file, never writing through a symlink",
+    words=("list", "save"),
+    word_args={"save": Arg.RESOURCE},
+)
+def cmd_resource(repl: Repl, rest: str) -> None:
+    words = rest.split()
+    if not words or words == ["list"]:
+        _list_resources(repl)
+        return
+    force, args = save_args(words[1:])
+    if words[0] != "save" or len(args) != 2:
+        print(red("Usage: /resource [list] | /resource save [-f] <uri> <file>"))
+        return
+    _save_resource(repl, args[0], Path(args[1]), force=force)
+
+
+def _list_resources(repl: Repl) -> None:
     items = repl.cache.ensure(repl.session, "resources")
     if not items:
         print(dim("No resources available."))
         return
     _print_resource_like(items, "uri")
+
+
+def _save_resource(repl: Repl, uri: str, path: Path, *, force: bool) -> None:
+    with quiet_trace():
+        result = repl.session.call("resources/read", {"uri": uri})
+    contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
+    if not contents:
+        print(red(f"No contents at {sanitize(uri)}"))
+        return
+    # A read may return several parts (a directory, say); the one named by the URI asked for is
+    # the one wanted, and otherwise the first is as good a guess as any.
+    content = next((c for c in contents if c.get("uri") == uri), contents[0])
+    if isinstance(content.get("text"), str):
+        data = content["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
+        kind = "of UTF-8 text"
+    elif isinstance(content.get("blob"), str):
+        try:
+            data = base64.b64decode(content["blob"], validate=True)
+        except binascii.Error:
+            print(red(f"The blob at {sanitize(uri)} is not valid base64; nothing written."))
+            return
+        kind = "decoded from the blob"
+    else:
+        print(red(f"The content at {sanitize(uri)} has neither text nor blob; nothing written."))
+        return
+    prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
+    if not save_to_file(path, data, prov, force=force):
+        return
+    mime = content.get("mimeType")
+    note = f" ({sanitize_any(mime)}, as the server says)" if mime else ""
+    print(dim(f"Wrote {len(data)} bytes {kind}{note} to {path}.  It is server-supplied content."))
+    if len(contents) > 1:
+        print(dim(f"  The read returned {len(contents)} parts and only this one was saved; "
+                  "/trace save -1 <file> keeps the whole response."))
 
 
 @command("/templates", alias="/lt", group="Resources", summary="List resource templates")

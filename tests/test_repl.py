@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,51 @@ class TestCommands:
         assert "hello" in capsys.readouterr().out
         r.handle_line("/read file:///missing")
         assert "Resource not found" in capsys.readouterr().out
+
+    def test_resource_list_and_hidden_alias(self, make_repl: ReplFactory,
+                                            capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"capabilities": {"tools": {}, "resources": {}},
+                       "resources": [{"uri": "file:///a.txt", "name": "a"}]})
+        for line in ("/resource", "/resource list", "/lr", "/resources"):
+            r.handle_line(line)
+            assert "file:///a.txt" in capsys.readouterr().out, line
+        r.handle_line("/help")
+        out = capsys.readouterr().out
+        assert "/resource" in out and "/resources" not in out
+
+    def test_resource_save(self, make_repl: ReplFactory, tmp_path: Path,
+                           capsys: pytest.CaptureFixture[str]) -> None:
+        blob = bytes(range(256))
+        r = make_repl({"resource_contents": {
+            "file:///a": [{"uri": "file:///a", "mimeType": "text/plain", "text": "héllo"}],
+            "file:///b": [{"uri": "file:///b", "blob": base64.b64encode(blob).decode()}],
+            "file:///bad": [{"uri": "file:///bad", "blob": "not base64!"}],
+            "file:///dir": [{"uri": "file:///dir/x", "text": "x"}, {"uri": "file:///dir", "text": "me"},
+                            {"uri": "file:///dir/y", "text": "y"}],
+        }})
+        out = tmp_path / "a.txt"
+        r.handle_line(f"/resource save file:///a {out}")
+        assert out.read_bytes() == "héllo".encode()
+        out.write_text("mine")
+        r.handle_line(f"/resource save file:///a {out}")
+        assert "already exists" in capsys.readouterr().out and out.read_text() == "mine"
+        target = tmp_path / "target"
+        target.write_text("keep")
+        out.unlink()
+        out.symlink_to(target)
+        r.handle_line(f"/resource save -f file:///a {out}")
+        assert not out.is_symlink() and out.read_text() == "héllo" and target.read_text() == "keep"
+        r.handle_line(f"/resources save file:///b {tmp_path / 'b.bin'}")
+        assert (tmp_path / "b.bin").read_bytes() == blob
+        capsys.readouterr()
+        r.handle_line(f"/resource save file:///bad {tmp_path / 'bad'}")
+        assert "not valid base64" in capsys.readouterr().out and not (tmp_path / "bad").exists()
+        r.handle_line(f"/resource save file:///dir {tmp_path / 'dir'}")
+        assert (tmp_path / "dir").read_text() == "me" and "3 parts" in capsys.readouterr().out
+        r.handle_line(f"/resource save file:///missing {tmp_path / 'm'}")
+        assert "Resource not found" in capsys.readouterr().out and not (tmp_path / "m").exists()
+        r.handle_line("/resource save file:///a")
+        assert "Usage" in capsys.readouterr().out
 
     def test_send_and_notify(self, make_repl: ReplFactory, log_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()
