@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from ..color import dim
 from ..sanitize import sanitize
 from ..transport.base import DEFAULT_TRACE_LIMIT, set_trace_limit, trace_limit
-from . import Arg, UsageError, command
+from . import Arg, UsageError, command, on_off
 from .trace_history import NO_TTY_WIDTH, trace_keep, trace_list, trace_save, trace_show
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ def cmd_quit(repl: Repl, rest: str) -> bool:
 
 
 @command("/trace", alias="/t", group="Session", summary="Toggle JSON-RPC protocol tracing; list and save past messages",
-         usage="/trace [on|off]          toggle, or turn on or off\n"
+         usage="/trace [on|off]          show the trace settings, or turn tracing on or off\n"
                "/trace limit [<n>|off]   cut each traced message past n octets (default "
                f"{DEFAULT_TRACE_LIMIT});\n"
                "                         off shows it whole\n"
@@ -62,14 +62,16 @@ def cmd_trace(repl: Repl, rest: str) -> None:
     if sub in _HISTORY_CMDS:
         _HISTORY_CMDS[sub](repl, words[1:])
         return
-    if sub in ("on", "off"):
-        repl.trace_enabled = sub == "on"
-    elif not sub:
-        repl.trace_enabled = not repl.trace_enabled
-    else:
-        raise UsageError(f"Unknown /trace option {sanitize(words[0])!r}")
-    repl.session.transport.trace = repl.trace_enabled
+    if len(words) > 1:
+        raise UsageError
+    state = on_off(sub)
+    if state is not None:
+        repl.trace_enabled = state
+        repl.session.transport.trace = state
     print(dim(f"Protocol tracing {'on' if repl.trace_enabled else 'off'}."))
+    if state is None:
+        _trace_limit_cmd([])
+        trace_keep([])
 
 
 _HISTORY_CMDS: dict[str, Callable[[Repl, list[str]], None]] = {

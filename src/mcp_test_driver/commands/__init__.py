@@ -58,6 +58,20 @@ class UsageError(CommandError):
     command's usage."""
 
 
+def on_off(word: str) -> bool | None:
+    """An on/off command's argument: True for on, False for off, None for nothing typed,
+    which every such command takes as "show the state", never as a toggle."""
+    match word.strip().lower():
+        case "":
+            return None
+        case "on":
+            return True
+        case "off":
+            return False
+        case _:
+            raise UsageError(f"Expected on or off, not {sanitize(word.strip())!r}")
+
+
 # A handler returns False to end the REPL; anything else continues.
 Handler = Callable[["Repl", str], "bool | None"]
 

@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..color import bold, dim, red, yellow
+from ..color import bold, dim, yellow
 from ..features import resource_names
 from ..helptext import annotation_tags, show_tool_help
 from ..messages import as_obj
@@ -319,6 +319,7 @@ LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert"
     arg=Arg.LEVEL,
     summary="Set the server log level",
     usage=(
+        "/loglevel               show the per-request level and the levels there are\n"
         "/loglevel <level> [--rpc]\n"
         "Handshake era: sends logging/setLevel.  2026-07-28+: sets the per-request\n"
         "_meta log level instead, unless --rpc forces logging/setLevel.\n"
@@ -331,9 +332,10 @@ def cmd_loglevel(repl: Repl, rest: str) -> None:
     words = [w for w in words if w != "--rpc"]
     if not words:
         current = repl.session.log_level or "(none)"
-        print(red("Usage: /loglevel <level> [--rpc]"))
-        print(dim(f"  Levels: {', '.join(LOG_LEVELS)}.  Per-request level: {current}"))
+        print(dim(f"Per-request log level: {current}.  Levels: {', '.join(LOG_LEVELS)}."))
         return
+    if len(words) > 1:
+        raise UsageError
     level = words[0]
     if level not in LOG_LEVELS and level != "off":
         print(yellow(f"Note: {sanitize(level)!r} is not an RFC 5424 level; sending anyway."))

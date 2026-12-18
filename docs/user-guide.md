@@ -161,8 +161,9 @@ writes one block's bytes; `all:dir <dir>` writes them all, with a
 `manifest.json`, into a new directory, and `all:zip <file>` into a zip.
 Inside those, a block keeps the last segment of its URI as its name when
 that is plainly safe (letters, digits and `._+-`), so files that refer
-to each other still do; others get names such as `01-image.png`.  `/trace`
-toggles display of all traffic.  The trace cuts each message past 1024
+to each other still do; others get names such as `01-image.png`.  `/trace on`
+and `/trace off` turn display of all traffic on and off; a bare on/off
+command, such as `/trace` or `/progress`, only shows the setting.  The trace cuts each message past 1024
 UTF-8 octets and says how many it left out, so a large `data:` icon or
 tool list does not flood the terminal; `--trace-limit` and `/trace
 limit` change that, and `0` or `off` shows everything.
