@@ -132,6 +132,24 @@ class TestEndToEnd:
         assert '"text": "web"' in r.stdout
         assert any(m == "DELETE" for (m, *_) in srv.requests)
 
+    def test_exec_exits_zero_when_every_line_works(self, fake_stdio) -> None:  # noqa: ANN001
+        r = _run(["-q", "--no-trace", "-c", "/list", "-c", "echo text=hi", *fake_stdio({"tools": SAMPLE_TOOLS})])
+        assert r.returncode == 0, r.stdout
+
+    @pytest.mark.parametrize("line", [
+        "/nosuchcommand",
+        "nosuchtool",
+        "echo {not json",
+        "/tasks frob",
+        "/progress maybe",
+        "/icon save 7 x.png",
+        "/trace show 999",
+    ])
+    def test_exec_exits_one_when_a_line_fails(self, fake_stdio, line: str) -> None:  # noqa: ANN001
+        r = _run(["-q", "--no-trace", "-c", line, "-c", "/list", *fake_stdio({"tools": SAMPLE_TOOLS})])
+        assert r.returncode == 1, r.stdout
+        assert "echo" in r.stdout  # a failed line does not stop the ones after it
+
     def test_initialize_failure_exits_nonzero(self, fake_stdio) -> None:  # noqa: ANN001
         r = _run(["--no-trace", "--era", "handshake", *fake_stdio({"mode": "stateless", "versions": ["2026-07-28"]})])
         assert r.returncode == 1 and "MCP error" in r.stderr

@@ -222,7 +222,7 @@ class TestIconCommand:
         r.handle_line("/icon frob")
         r.handle_line("/icon save 1 -f x.png")
         out = capsys.readouterr().out
-        assert "No icon 99" in out and out.count("Usage: /icon save [-f]") == 2
+        assert "No icon 99" in out and out.count("Usage: /icon ") == 2
 
     def test_http_icon_saved_with_provenance(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         srv = fake_http({"tools": SAMPLE_TOOLS})

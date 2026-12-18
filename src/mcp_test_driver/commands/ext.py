@@ -23,7 +23,7 @@ from ..skillfiles import Skill, open_tree, relative_parts, skill_of, subdir
 from ..skillfiles import resolve as resolve_skill
 from ..tasks import TASKS_EXTENSION, print_task
 from ..versions import Feature
-from . import Arg, command
+from . import Arg, CommandError, UsageError, command
 from .saving import quiet_trace, save_args, save_to_file
 
 if TYPE_CHECKING:
@@ -51,8 +51,7 @@ def cmd_extension(repl: Repl, rest: str) -> None:
     elif words and words[0] == "remove" and len(words) > 1:
         session.extensions.pop(words[1], None)
     elif words:
-        print(red("Usage: /extension [add ID [settings] | remove ID]"))
-        return
+        raise UsageError
     server_ext = as_obj(session.server_capabilities.get("extensions"))
     print(bold("Server extensions:"))
     for k, v in server_ext.items():
@@ -75,8 +74,7 @@ def cmd_extension(repl: Repl, rest: str) -> None:
 def cmd_task(repl: Repl, rest: str) -> None:
     parts = rest.strip().split(None, 1)
     if not parts:
-        print(red("Usage: /task <tool> [args]"))
-        return
+        raise UsageError
     state = repl.cache.completion
     name = state.real_tool_name(parts[0])
     arguments = parse_args(parts[1]) if len(parts) > 1 else {}
@@ -119,8 +117,7 @@ def cmd_tasks(repl: Repl, rest: str) -> None:
             print(dim("No tasks."))
         return
     if len(words) < 2:
-        print(red(f"Usage: /tasks {sub} <taskId>"))
-        return
+        raise UsageError
     task_id = words[1]
     if sub == "get":
         print_task(session.call("tasks/get", {"taskId": task_id}))
@@ -141,7 +138,7 @@ def cmd_tasks(repl: Repl, rest: str) -> None:
         else:
             print(dim("Cancellation requested."))
     else:
-        print(red(f"Unknown /tasks subcommand {sanitize(sub)!r}"))
+        raise UsageError(f"Unknown /tasks subcommand {sanitize(sub)!r}")
 
 
 # ── MCP Apps (SEP-1865) ────────────────────────────────────────────────
@@ -176,8 +173,7 @@ def cmd_app(repl: Repl, rest: str) -> None:
         return
     force, args = save_args(words[1:])
     if words[0] != "save" or len(args) != 2:
-        print(red("Usage: /app save [-f] <tool|uri> <file>"))
-        return
+        raise UsageError
     target, path = args[0], Path(args[1])
     real = repl.cache.completion.real_tool_name(target)
     uri = next((u for t in tools if t.get("name") == real and (u := app_uri(t))), target)
@@ -186,15 +182,13 @@ def cmd_app(repl: Repl, rest: str) -> None:
     contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
     html = next((c for c in contents if isinstance(c.get("text"), str)), None)
     if html is None:
-        print(red(f"No text content at {sanitize(uri)}"))
-        return
+        raise CommandError(f"No text content at {sanitize(uri)}")
     if not str(html.get("mimeType", "")).startswith(APP_MIME):
         repl.session.findings.violation("app-mime", f"{sanitize(uri)} is not {APP_MIME}", "SEP-1865",
                                         level=Level.WARNING)
     body = html["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
     prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-    if not save_to_file(path, body, prov, force=force):
-        return
+    save_to_file(path, body, prov, force=force)
     print(dim(f"Wrote {len(body)} bytes of UTF-8 to {path}.  It is server-supplied HTML: "
               "open it in a sandboxed browser profile."))
     ui = as_obj(html.get("_meta")).get("ui")
@@ -279,8 +273,7 @@ def cmd_skills(repl: Repl, rest: str) -> None:
         _skill_save(repl, words[1:])
         return
     if len(words) != 2 or words[0] not in ("get", "read"):
-        print(red("Usage: /skills [get <uri> | read <uri> | save [-f] <skill>[/<path>] <dir|file>]"))
-        return
+        raise UsageError
     uri = words[1]
     if words[0] == "get":
         render_result(session.call("skills/get", {"uri": uri}))
@@ -319,37 +312,34 @@ def _check_skill_file(repl: Repl, uri: str, data: bytes) -> bool | None:
     return ok
 
 
-def _read_skill_file(repl: Repl, uri: str) -> bytes | None:
+def _read_skill_file(repl: Repl, uri: str) -> bytes:
     with quiet_trace():
         result = repl.session.call("resources/read", {"uri": uri})
     contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
     data = next((d for c in contents if (d := _content_bytes(c)) is not None), None)
     if data is None:
-        print(red(f"No text or valid blob content at {sanitize(uri)}"))
+        raise CommandError(f"No text or valid blob content at {sanitize(uri)}")
     return data
 
 
 def _skill_save(repl: Repl, words: list[str]) -> None:
     force, args = save_args(words)
     if len(args) != 2:
-        print(red("Usage: /skills save [-f] <skill> <dir>  |  /skills save [-f] <skill>/<path> <file>"))
-        return
+        raise UsageError
     if not repl.skills:
         with quiet_trace():
             _load_skills(repl)
     target = resolve_skill(args[0], _skills(repl))
     if isinstance(target, str):
-        print(red(sanitize(target)))
-        return
+        raise CommandError(sanitize(target))
     prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
     path = Path(args[1])
     # A mismatch is reported, not refused: the files are untrusted either way, and may be what is being debugged.
     if target.file_uri is not None:
         data = _read_skill_file(repl, target.file_uri)
-        if data is not None:
-            _check_skill_file(repl, target.file_uri, data)
-            if save_to_file(path, data, prov, force=force):
-                print(dim(f"Wrote {len(data)} bytes to {path}.  It is server-supplied: treat it as untrusted."))
+        _check_skill_file(repl, target.file_uri, data)
+        save_to_file(path, data, prov, force=force)
+        print(dim(f"Wrote {len(data)} bytes to {path}.  It is server-supplied: treat it as untrusted."))
     elif target.skill is not None:
         _save_skill_tree(repl, target.skill, path, prov, force=force)
     print_findings(repl.session.findings.take_unshown())
@@ -358,17 +348,14 @@ def _skill_save(repl: Repl, words: list[str]) -> None:
 def _save_skill_tree(repl: Repl, skill: Skill, base: Path, prov: Provenance, *, force: bool) -> None:
     files = skill.files
     if files is None:
-        print(red(f"{sanitize(skill.path)} lists its files as {sanitize_any(skill.entry.get('resources'))}; "
-                  "save them one at a time."))
-        return
+        raise CommandError(f"{sanitize(skill.path)} lists its files as {sanitize_any(skill.entry.get('resources'))}; "
+                           "save them one at a time.")
     try:
         base_fd = open_tree(base, force=force)
     except FileExistsError:
-        print(red(f"{base} already exists; use -f to write into it."))
-        return
+        raise CommandError(f"{base} already exists; use -f to write into it.")
     except OSError as e:
-        print(red(f"Cannot use {base} as a directory: {sanitize(e.strerror or str(e))}"))
-        return
+        raise CommandError(f"Cannot use {base} as a directory: {sanitize(e.strerror or str(e))}")
     written = total = 0
     try:
         for f in files:
@@ -384,7 +371,8 @@ def _save_skill_tree(repl: Repl, skill: Skill, base: Path, prov: Provenance, *, 
             except McpError as e:
                 print(red(f"{sanitize(uri)}: {sanitize(e.message)}"))
                 continue
-            if data is None:
+            except CommandError as e:
+                print(red(str(e)))
                 continue
             _check_skill_file(repl, uri, data)
             try:
@@ -393,12 +381,17 @@ def _save_skill_tree(repl: Repl, skill: Skill, base: Path, prov: Provenance, *, 
                 print(red(f"Cannot make {base.joinpath(*parts[:-1])}: {sanitize(e.strerror or str(e))}"))
                 continue
             try:
-                if save_to_file(base.joinpath(*parts), data, prov, force=force, dir_fd=dir_fd, name=parts[-1]):
-                    written += 1
-                    total += len(data)
+                save_to_file(base.joinpath(*parts), data, prov, force=force, dir_fd=dir_fd, name=parts[-1])
+            except CommandError as e:
+                print(red(str(e)))
+                continue
             finally:
                 os.close(dir_fd)
+            written += 1
+            total += len(data)
     finally:
         os.close(base_fd)
     print(dim(f"Wrote {written} of {len(files)} files ({human_size(total)}) under {base}.  "
               "They are server-supplied: treat them as untrusted."))
+    if written < len(files):
+        raise CommandError(f"{len(files) - written} of the files were not saved.")

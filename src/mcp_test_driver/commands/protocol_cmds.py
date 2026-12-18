@@ -11,12 +11,12 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from ..color import bold, dim, red
+from ..color import bold, dim
 from ..messages import Kind, classify
 from ..parse import parse_args
 from ..sanitize import safe_json, sanitize
 from ..transport import NoPendingMessages, ReceiveTimeout, check_header, redact_headers
-from . import Arg, command
+from . import Arg, CommandError, UsageError, command
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -43,8 +43,7 @@ def _params(text: str) -> dict[str, Any] | None:
 def cmd_send(repl: Repl, rest: str) -> None:
     parts = rest.strip().split(None, 1)
     if not parts:
-        print(red("Usage: /send <method> [params]"))
-        return
+        raise UsageError
     resp = repl.session.send_request(parts[0], _params(parts[1] if len(parts) > 1 else ""))
     if parts[0] == "tools/call":
         repl.show_call(resp)
@@ -62,8 +61,7 @@ def cmd_send(repl: Repl, rest: str) -> None:
 def cmd_notify(repl: Repl, rest: str) -> None:
     parts = rest.strip().split(None, 1)
     if not parts:
-        print(red("Usage: /notify <method> [params]"))
-        return
+        raise UsageError
     repl.session.notify(parts[0], _params(parts[1] if len(parts) > 1 else ""))
     print(dim("Sent."))
 
@@ -86,8 +84,7 @@ def _ids(payload: Any) -> list[Any]:
 def cmd_raw(repl: Repl, rest: str) -> None:
     text = rest.strip()
     if not text:
-        print(red("Usage: /raw <json or text>"))
-        return
+        raise UsageError
     session = repl.session
     try:
         payload: Any = json.loads(text)
@@ -96,8 +93,7 @@ def cmd_raw(repl: Repl, rest: str) -> None:
     if payload is None:
         send_bytes = getattr(session.transport, "send_bytes", None)
         if send_bytes is None:
-            print(red("This transport cannot send non-JSON payloads."))
-            return
+            raise CommandError("This transport cannot send non-JSON payloads.")
         print(dim("(not valid JSON; sending raw bytes)"))
         send_bytes(text.encode())
         expected: list[Any] = []
@@ -175,8 +171,7 @@ def cmd_header(repl: Repl, rest: str) -> None:
     elif text:
         name, sep, value = text.partition(":")
         if not sep:
-            print(red("Usage: /header Name: value"))
-            return
+            raise UsageError
         name, value = name.strip(), value.strip()
         if value:
             check_header(name, value)

@@ -7,10 +7,10 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-from ..color import red
 from ..provenance import Provenance, replace_file, save_new_file
 from ..sanitize import sanitize
 from ..transport.base import trace_truncated
+from . import CommandError
 
 # A saved body goes to the file, so its trace only needs enough to recognise it.
 SAVE_TRACE_LIMIT = 200
@@ -29,15 +29,12 @@ def save_args(words: list[str]) -> tuple[bool, list[str]]:
 
 
 def save_to_file(path: Path, data: bytes, prov: Provenance, *, force: bool, dir_fd: int | None = None,
-                 name: str | None = None) -> bool:
-    """Write server content for a save subcommand; print why not and return False on failure.
+                 name: str | None = None) -> None:
+    """Write server content for a save subcommand, raising CommandError to say why not.
     dir_fd and name write `name` inside an open directory (see provenance.save_new_file)."""
     try:
         (replace_file if force else save_new_file)(path, data, prov, dir_fd=dir_fd, name=name)
     except FileExistsError:
-        print(red(f"{path} already exists; use -f to replace it."))
-        return False
+        raise CommandError(f"{path} already exists; use -f to replace it.") from None
     except OSError as e:
-        print(red(f"Cannot write {path}: {sanitize(e.strerror or str(e))}"))
-        return False
-    return True
+        raise CommandError(f"Cannot write {path}: {sanitize(e.strerror or str(e))}") from e

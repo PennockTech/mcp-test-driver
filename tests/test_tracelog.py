@@ -104,6 +104,7 @@ def test_parse_size_rejects() -> None:
 
 
 def test_list_shows_stub_and_sanitizes(capsys: pytest.CaptureFixture[str]) -> None:
+    from mcp_test_driver.commands import CommandError
     from mcp_test_driver.commands.trace_history import trace_list, trace_show
     from mcp_test_driver.tracelog import HISTORY
 
@@ -116,5 +117,6 @@ def test_list_shows_stub_and_sanitizes(capsys: pytest.CaptureFixture[str]) -> No
     assert out[0].endswith("…[dropped, 4.9 KiB]") and len(out[0]) == 80
     assert len(out[1]) == 80 and "dropped" not in out[1]
     assert out[2] == "# evil  typed"  # escape sequence and bidi override removed
-    trace_show(["1"])
-    assert "only the newest message of 1000 B or more" in capsys.readouterr().out
+    with pytest.raises(CommandError, match="only the newest message of 1000 B or more"):
+        trace_show(["1"])
+    assert capsys.readouterr().out.startswith("1 <<< ")  # the preview is still shown

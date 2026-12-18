@@ -18,7 +18,7 @@ from ..parse import parse_args
 from ..provenance import Provenance
 from ..render import render_result
 from ..sanitize import sanitize, sanitize_any
-from . import Arg, command, display_tool_name
+from . import Arg, CommandError, UsageError, command, display_tool_name
 from .saving import quiet_trace, save_args, save_to_file
 
 if TYPE_CHECKING:
@@ -55,8 +55,7 @@ def cmd_list(repl: Repl, rest: str) -> None:
 def cmd_describe(repl: Repl, rest: str) -> None:
     name = rest.strip()
     if not name:
-        print(red("Usage: /describe <tool>"))
-        return
+        raise UsageError
     show_tool_help(repl.cache.completion, name)
 
 
@@ -102,11 +101,8 @@ def cmd_resource(repl: Repl, rest: str) -> None:
         return
     force, args = save_args(words[1:])
     if words[0] != "save" or len(args) != 2:
-        print(red("Usage: /resource [list] | /resource save [-f] <uri|name> <file>"))
-        return
-    uri = _resource_uri(repl, args[0])
-    if uri is not None:
-        _save_resource(repl, uri, Path(args[1]), force=force)
+        raise UsageError
+    _save_resource(repl, _resource_uri(repl, args[0]), Path(args[1]), force=force)
 
 
 def _list_resources(repl: Repl) -> None:
@@ -117,20 +113,18 @@ def _list_resources(repl: Repl) -> None:
     _print_resource_like(items, "uri")
 
 
-def _resource_uri(repl: Repl, target: str) -> str | None:
+def _resource_uri(repl: Repl, target: str) -> str:
     """The URI a save target means: a listed URI wins, then a name only one resource has.
 
     Anything else is sent as typed, since a server may serve URIs it does not
-    list (from a template, say).  None, after saying why, for an ambiguous name."""
+    list (from a template, say).  An ambiguous name is refused."""
     resources = repl.cache.ensure(repl.session, "resources")
     if any(r.get("uri") == target for r in resources):
         return target
     uris = resource_names(resources).get(target, [])
     if len(uris) > 1:
-        print(red(f"{len(uris)} resources are named {sanitize(target)!r}; give the URI of the one to save:"))
-        for u in uris:
-            print(f"  {sanitize(u)}")
-        return None
+        raise CommandError("\n  ".join([f"{len(uris)} resources are named {sanitize(target)!r}; "
+                                          "give the URI of the one to save:", *map(sanitize, uris)]))
     return uris[0] if uris else target
 
 
@@ -139,8 +133,7 @@ def _save_resource(repl: Repl, uri: str, path: Path, *, force: bool) -> None:
         result = repl.session.call("resources/read", {"uri": uri})
     contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
     if not contents:
-        print(red(f"No contents at {sanitize(uri)}"))
-        return
+        raise CommandError(f"No contents at {sanitize(uri)}")
     # A read may return several parts (a directory, say); the one named by the URI asked for is
     # the one wanted, and otherwise the first is as good a guess as any.
     content = next((c for c in contents if c.get("uri") == uri), contents[0])
@@ -151,15 +144,12 @@ def _save_resource(repl: Repl, uri: str, path: Path, *, force: bool) -> None:
         try:
             data = base64.b64decode(content["blob"], validate=True)
         except binascii.Error:
-            print(red(f"The blob at {sanitize(uri)} is not valid base64; nothing written."))
-            return
+            raise CommandError(f"The blob at {sanitize(uri)} is not valid base64; nothing written.")
         kind = "decoded from the blob"
     else:
-        print(red(f"The content at {sanitize(uri)} has neither text nor blob; nothing written."))
-        return
+        raise CommandError(f"The content at {sanitize(uri)} has neither text nor blob; nothing written.")
     prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-    if not save_to_file(path, data, prov, force=force):
-        return
+    save_to_file(path, data, prov, force=force)
     mime = content.get("mimeType")
     note = f" ({sanitize_any(mime)}, as the server says)" if mime else ""
     print(dim(f"Wrote {len(data)} bytes {kind}{note} to {path}.  It is server-supplied content."))
@@ -182,8 +172,7 @@ def cmd_templates(repl: Repl, rest: str) -> None:
 def cmd_read(repl: Repl, rest: str) -> None:
     uri = rest.strip()
     if not uri:
-        print(red("Usage: /read <uri>"))
-        return
+        raise UsageError
     repl.show(repl.session.read_resource(uri))
 
 
@@ -192,8 +181,7 @@ def cmd_read(repl: Repl, rest: str) -> None:
 def cmd_subscribe(repl: Repl, rest: str) -> None:
     uri = rest.strip()
     if not uri:
-        print(red("Usage: /subscribe <uri>"))
-        return
+        raise UsageError
     repl.session.subscribe_resource(uri)
     print(dim(f"Subscribed to {sanitize(uri)}."))
 
@@ -203,8 +191,7 @@ def cmd_subscribe(repl: Repl, rest: str) -> None:
 def cmd_unsubscribe(repl: Repl, rest: str) -> None:
     uri = rest.strip()
     if not uri:
-        print(red("Usage: /unsubscribe <uri>"))
-        return
+        raise UsageError
     repl.session.unsubscribe_resource(uri)
     print(dim(f"Unsubscribed from {sanitize(uri)}."))
 
@@ -257,8 +244,7 @@ def _string_args(args: dict[str, Any]) -> dict[str, str]:
 def cmd_prompt(repl: Repl, rest: str) -> None:
     parts = rest.strip().split(None, 1)
     if not parts:
-        print(red("Usage: /prompt <name> [key=val ...]"))
-        return
+        raise UsageError
     name = parts[0]
     arguments = parse_args(parts[1]) if len(parts) > 1 else {}
     repl.show(repl.session.get_prompt(name, _string_args(arguments) or None))
@@ -282,8 +268,7 @@ def cmd_prompt(repl: Repl, rest: str) -> None:
 def cmd_complete(repl: Repl, rest: str) -> None:
     parts = rest.split(None, 3)
     if len(parts) < 3 or parts[0] not in ("prompt", "resource") or "=" not in parts[2]:
-        print(red("Usage: /complete prompt|resource <name-or-uri> <arg>=<partial> [ctx=val ...]"))
-        return
+        raise UsageError
     kind, target, argspec = parts[0], parts[1], parts[2]
     arg_name, _, partial = argspec.partition("=")
     ctx = _string_args(parse_args(parts[3])) if len(parts) > 3 else None
@@ -393,8 +378,7 @@ def cmd_roots(repl: Repl, rest: str) -> None:
         try:
             session.enable_roots(Path(arg) if arg else Path.cwd())
         except (OSError, ValueError) as e:
-            print(red(f"Cannot set roots: {e}"))
-            return
+            raise CommandError(f"Cannot set roots: {e}")
         print(dim(f"Roots enabled for {session.roots_handler.base if session.roots_handler else '?'}."))
         print(dim("Run /reconnect for the server to see this."))
     elif sub == "off":
@@ -402,23 +386,19 @@ def cmd_roots(repl: Repl, rest: str) -> None:
         print(dim("Roots disabled.  Run /reconnect for the server to see this."))
     elif sub in ("add", "remove"):
         if handler is None:
-            print(red("Roots are not enabled; use /roots on first."))
-            return
+            raise CommandError("Roots are not enabled; use /roots on first.")
         if not arg:
-            print(red(f"Usage: /roots {sub} <{'path' if sub == 'add' else 'uri'}>"))
-            return
+            raise UsageError
         try:
             if sub == "add":
                 handler.add_root(Path(arg))
             elif not handler.remove_root(arg):
-                print(red(f"No root {sanitize(arg)}"))
-                return
+                raise CommandError(f"No root {sanitize(arg)}")
         except (OSError, ValueError) as e:
-            print(red(f"Cannot {sub} root: {e}"))
-            return
+            raise CommandError(f"Cannot {sub} root: {e}")
         if session.roots_list_changed():
             print(dim("Sent notifications/roots/list_changed."))
         else:
             print(dim("Roots updated; the server learns of it on its next roots/list."))
     else:
-        print(red("Usage: /roots [on [path] | off | add <path> | remove <uri>]"))
+        raise UsageError

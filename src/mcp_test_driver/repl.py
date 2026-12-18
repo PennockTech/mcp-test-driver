@@ -126,6 +126,11 @@ class SessionCache:
         return items
 
 
+def usage_text(cmd: commands.Command | None) -> str:
+    lines = cmd.usage.splitlines() if cmd is not None else []
+    return "\n".join(["Usage: " + (lines[0] if lines else "")] + ["       " + line for line in lines[1:]])
+
+
 class Repl:
     """Interactive REPL for MCP tool invocation."""
 
@@ -218,11 +223,17 @@ class Repl:
         try:
             if word.startswith(commands.BUILTIN_PREFIX):
                 if cmd is None:
-                    print(red(f"Unknown command: {sanitize(word)}"))
-                    print(dim('Type "/help" for usage.'))
-                    return True
+                    raise commands.CommandError(f"Unknown command: {sanitize(word)}\n" + dim('Type "/help" for usage.'))
                 return cmd.func(self, rest) is not False
             self.invoke_tool(word, rest)
+        except commands.UsageError as e:
+            self.failures += 1
+            if str(e):
+                print(red(str(e)))
+            print(red(usage_text(cmd)))
+        except commands.CommandError as e:
+            self.failures += 1
+            print(red(str(e)))
         except RequestCancelled:
             self.failures += 1
         except SessionExpiredError as e:
@@ -274,13 +285,11 @@ class Repl:
     def invoke_tool(self, name: str, rest: str) -> None:
         state = self.cache.completion
         if name not in state.tool_names:
-            print(red(f"Unknown tool '{sanitize(name)}'."), dim("(type '/list' to see tools)"))
-            return
+            raise commands.CommandError(f"Unknown tool '{sanitize(name)}'. " + dim("(type '/list' to see tools)"))
         try:
             arguments = parse_args(rest)
         except (json.JSONDecodeError, ValueError) as exc:
-            print(red(f"Could not parse arguments: {exc}"))
-            return
+            raise commands.CommandError(f"Could not parse arguments: {exc}") from exc
         headers = None
         if self.session.transport.kind == "http" and self.session.spec.has(Feature.METHOD_HEADERS):
             headers = param_headers(state.tool_schemas.get(name, {}), arguments) or None

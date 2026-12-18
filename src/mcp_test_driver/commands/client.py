@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..color import bold, dim, red
+from ..color import bold, dim
 from ..sanitize import safe_json
-from . import command
+from . import CommandError, UsageError, command
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -53,12 +53,10 @@ def cmd_elicitation(repl: Repl, rest: str) -> None:
     elif words[0] == "on":
         modes = frozenset((words[1] if len(words) > 1 else "form,url").split(","))
         if not modes <= {"form", "url"}:
-            print(red("Modes are form and/or url."))
-            return
+            raise CommandError("Modes are form and/or url.")
         repl.session.enable_elicitation(ConsolePrompter(suspend_completion), modes)
     else:
-        print(red("Usage: /elicitation on [modes] | off"))
-        return
+        raise UsageError
     _status(repl)
     print(dim(_REQUIRES_RECONNECT))
 
@@ -80,8 +78,7 @@ def cmd_sampling(repl: Repl, rest: str) -> None:
     elif word == "off":
         repl.session.disable("sampling/createMessage")
     elif word:
-        print(red("Usage: /sampling on|off"))
-        return
+        raise UsageError
     _status(repl)
     if word:
         print(dim(_REQUIRES_RECONNECT))
@@ -99,8 +96,7 @@ def cmd_progress(repl: Repl, rest: str) -> None:
     if word in ("on", "off"):
         repl.session.progress = word == "on"
     elif word:
-        print(red("Usage: /progress on|off"))
-        return
+        raise UsageError
     print(dim(f"Progress tokens {'on' if repl.session.progress else 'off'}."))
 
 
@@ -116,6 +112,5 @@ def cmd_otel(repl: Repl, rest: str) -> None:
     if word in ("on", "off"):
         repl.session.otel = word == "on"
     elif word:
-        print(red("Usage: /otel on|off"))
-        return
+        raise UsageError
     print(dim(f"traceparent {'on' if repl.session.otel else 'off'}."))

@@ -7,11 +7,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..color import bold, dim, red, yellow
+from ..color import bold, dim, yellow
 from ..diagnostics import print_findings
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
-from . import command
+from . import CommandError, UsageError, command
 from .saving import save_args, save_to_file
 
 if TYPE_CHECKING:
@@ -98,9 +98,9 @@ def cmd_auth(repl: Repl, rest: str) -> None:
             for line in auth.status_lines():
                 print(f"  {line}")
         else:
-            print(red(f"Unknown /auth subcommand {sanitize(sub)!r}"))
+            raise UsageError(f"Unknown /auth subcommand {sanitize(sub)!r}")
     except OAuthError as e:
-        print(red(f"OAuth: {sanitize(str(e))}"))
+        raise CommandError(f"OAuth: {sanitize(str(e))}") from e
     print_findings(repl.session.findings.take_unshown())
 
 
@@ -187,23 +187,19 @@ def cmd_icon(repl: Repl, rest: str) -> None:
         return
     force, args = save_args(words[1:])
     if words[0] != "save" or len(args) != 2 or not args[0].isdigit():
-        print(red("Usage: /icon save [-f] <n> <file>"))
-        return
+        raise UsageError
     n, path = int(args[0]), Path(args[1])
     if not 1 <= n <= len(refs):
-        print(red(f"No icon {n}; /icon lists {len(refs)}."))
-        return
+        raise CommandError(f"No icon {n}; /icon lists {len(refs)}.")
     ref = refs[n - 1]
     got = icons.load(ref, repl.fetcher())
     if isinstance(got, str):
-        print(red(got))
-        return
+        raise CommandError(got)
     if got.origin_url is not None:
         icons.check_fetched(repl.session.findings, ref, got.data)
     prov = Provenance(referrer_url=ref.referrer, origin_url=got.origin_url, mime_type=got.kind,
                       web=got.origin_url is not None)
-    if not save_to_file(path, got.data, prov, force=force):
-        return
+    save_to_file(path, got.data, prov, force=force)
     print(dim(f"Wrote {len(got.data)} bytes{_bytes_are(got.data)} to {path}."))
     exts = icons.RASTER_EXTENSIONS.get(got.kind or "")
     if exts and path.suffix.lower() not in exts:

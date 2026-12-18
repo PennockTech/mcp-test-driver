@@ -47,6 +47,17 @@ class Arg(StrEnum):
 # Display order of groups in /help.
 GROUPS = ("Tools", "Resources", "Prompts", "Server", "Client", "Protocol", "Diagnostics", "Auth", "Session")
 
+class CommandError(Exception):
+    """A command could not do what was asked.  The REPL prints the text in red and
+    counts a failure, so `--exec` exits 1.  The text is printed as given: sanitize
+    anything a server supplied before putting it in."""
+
+
+class UsageError(CommandError):
+    """The words typed do not fit the command: the REPL prints why, when given, and the
+    command's usage."""
+
+
 # A handler returns False to end the REPL; anything else continues.
 Handler = Callable[["Repl", str], "bool | None"]
 

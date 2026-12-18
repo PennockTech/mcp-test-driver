@@ -11,11 +11,12 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..color import cyan_out, dim, red, yellow_out
+from ..color import cyan_out, dim, yellow_out
 from ..provenance import Provenance
 from ..render import human_size
 from ..sanitize import sanitize
 from ..tracelog import HISTORY, Comment, Message, Unavailable, parse_size
+from . import CommandError, UsageError
 from ..transport.base import cut, trace_limit
 from .saving import save_args, save_to_file
 
@@ -77,7 +78,6 @@ def _list_line(m: Message, width: int) -> str:
 
 
 def trace_list(words: list[str]) -> None:
-    usage = "Usage: /trace list [-w WIDTH] [n]"
     width: int | None = None
     newest: int | None = None
     args = list(words)
@@ -90,8 +90,7 @@ def trace_list(words: list[str]) -> None:
         elif word.isdigit() and int(word) > 0 and newest is None:
             newest = int(word)
         else:
-            print(red(usage))
-            return
+            raise UsageError
     if not HISTORY.enabled:
         print(dim("The trace history is off; turn it on with /trace keep."))
         return
@@ -112,7 +111,6 @@ def trace_list(words: list[str]) -> None:
 
 
 def trace_show(words: list[str]) -> None:
-    usage = "Usage: /trace show [--limit=<n>] [<N>]   (N may be negative: -1 is the newest)"
     limit = trace_limit()
     n = -1
     args = list(words)
@@ -127,23 +125,19 @@ def trace_show(words: list[str]) -> None:
             n, seen_n = number, True
             continue
         else:
-            print(red(usage))
-            return
+            raise UsageError
         if not value.isdigit():
-            print(red(usage))
-            return
+            raise UsageError
         limit = int(value) or None
     try:
         m = HISTORY.get(n)
     except Unavailable as e:
-        print(red(str(e)))
-        return
+        raise CommandError(str(e))
     note = f"  {sanitize(m.note)}" if m.note else ""
     if m.data is None:
         text = _ascii(m.preview.decode("utf-8", "ignore"))
         print(f"{m.number} {_arrow(m.direction)} {text}…{note}")
-        print(red(_dropped(m)))
-        return
+        raise CommandError(_dropped(m))
     # The same text the live trace shows: json.dumps escapes everything unprintable.
     text = json.dumps(json.loads(m.data))
     print(f"{m.number} {_arrow(m.direction)} {cut(text, limit)}{note}")
@@ -155,40 +149,33 @@ def _dropped(m: Message) -> str:
 
 
 def trace_save(repl: Repl, words: list[str]) -> None:
-    usage = "Usage: /trace save [-f] <N> <file>   (N may be negative: -1 is the newest)"
     force, args = save_args(words)
     if len(args) != 2 or (n := _message_number(args[0])) is None:
-        print(red(usage))
-        return
+        raise UsageError
     try:
         m = HISTORY.get(n)
     except Unavailable as e:
-        print(red(str(e)))
-        return
+        raise CommandError(str(e))
     if m.data is None:
-        print(red(_dropped(m)))
-        return
+        raise CommandError(_dropped(m))
     path = Path(args[1])
     prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None), mime_type="application/json")
     data = m.data + b"\n"
-    if save_to_file(path, data, prov, force=force):
-        sent = "sent" if m.direction == ">>>" else "received"
-        print(dim(f"Wrote message {m.number} ({sent}, {len(data)} octets of JSON) to {path}."))
+    save_to_file(path, data, prov, force=force)
+    sent = "sent" if m.direction == ">>>" else "received"
+    print(dim(f"Wrote message {m.number} ({sent}, {len(data)} octets of JSON) to {path}."))
 
 
 def trace_keep(words: list[str]) -> None:
-    usage = "Usage: /trace keep [<count>] [<size>] | /trace keep off"
     if words == ["off"]:
         HISTORY.configure(count=0)
     elif words:
         if len(words) > 2 or not words[0].isdigit():
-            print(red(usage))
-            return
+            raise UsageError
         try:
             size = parse_size(words[1]) if len(words) > 1 else None
         except ValueError:
-            print(red(usage))
-            return
+            raise UsageError
         HISTORY.configure(count=int(words[0]), size=size)
     if not HISTORY.enabled:
         print(dim("The trace history is off."))

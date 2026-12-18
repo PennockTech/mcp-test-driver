@@ -7,13 +7,13 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
-from ..color import bold, dim, red, yellow
+from ..color import bold, dim, yellow
 from ..diagnostics import Level
 from ..messages import Kind, as_obj, classify
 from ..protocol import META_SUBSCRIPTION_ID
 from ..sanitize import safe_json, sanitize
 from ..transport import HttpStatusError, NoPendingMessages, ReceiveTimeout, TransportError
-from . import command
+from . import CommandError, command
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -154,6 +154,6 @@ def _listen_stateless(repl: Repl, secs: float, flt: dict[str, Any]) -> None:
                 level=Level.WARNING,
             )
     except TransportError as e:
-        print(red(f"Transport error: {sanitize(str(e))}"))
+        raise CommandError(f"Transport error: {sanitize(str(e))}") from e
     finally:
         session.notification_listeners.remove(on_ack)

@@ -7,10 +7,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..color import dim, red
+from ..color import dim
 from ..sanitize import sanitize
 from ..transport.base import DEFAULT_TRACE_LIMIT, set_trace_limit, trace_limit
-from . import Arg, command
+from . import Arg, UsageError, command
 from .trace_history import NO_TTY_WIDTH, trace_keep, trace_list, trace_save, trace_show
 
 if TYPE_CHECKING:
@@ -67,8 +67,7 @@ def cmd_trace(repl: Repl, rest: str) -> None:
     elif not sub:
         repl.trace_enabled = not repl.trace_enabled
     else:
-        print(red(f"Unknown /trace option {sanitize(words[0])!r}; see /help /trace"))
-        return
+        raise UsageError(f"Unknown /trace option {sanitize(words[0])!r}")
     repl.session.transport.trace = repl.trace_enabled
     print(dim(f"Protocol tracing {'on' if repl.trace_enabled else 'off'}."))
 
@@ -83,8 +82,7 @@ _HISTORY_CMDS: dict[str, Callable[[Repl, list[str]], None]] = {
 
 def _trace_limit_cmd(args: list[str]) -> None:
     if len(args) > 1 or (args and args[0] != "off" and not args[0].isdigit()):
-        print(red("Usage: /trace limit [<n>|off]"))
-        return
+        raise UsageError
     if args:
         set_trace_limit(None if args[0] == "off" else int(args[0]))
     limit = trace_limit()
@@ -101,8 +99,7 @@ def cmd_reconnect(repl: Repl, rest: str) -> None:
 
     word = rest.strip()
     if word not in ("", "resolve"):
-        print(red(f"Unknown /reconnect option {sanitize(word)!r}"))
-        return
+        raise UsageError(f"Unknown /reconnect option {sanitize(word)!r}")
     if word == "resolve":
         net = getattr(repl.session.transport, "net", None) or repl.net
         if net is not None:
