@@ -56,7 +56,13 @@ A mistake in the declaration is a `TypeError` at import that points here.
 3. **Use the shared bases** instead of writing the behaviour again.
    `OnOffCommand` is a setting: implement `set(repl, on)` and
    `show(repl, changed=)`; bare, it shows the setting and never toggles.
-   Its `run()` is `typing.final`; overriding it is refused at import.  If
+   `SaveCommand` (`commands/saving.py`) writes a file: declare the
+   parameters, the last being where to write, and implement
+   `fetch(repl, a)` returning a `Payload` (one file) or a `Tree` (files
+   under a directory, which may be a generator).  It adds `-f` and its
+   help, quietens the trace, writes with provenance and never through a
+   symlink, and prints the one "Wrote ..." line.
+   Their `run()` is `typing.final`; overriding it is refused at import.  If
    several commands would share a new behaviour, add a base to
    `base.py` with a final `run()` and a `hook` naming what subclasses
    implement, rather than copying code between handlers.

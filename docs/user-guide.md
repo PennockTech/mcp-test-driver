@@ -123,7 +123,7 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
   the app names, and fills in the only one when there is just one.
 - **Icons**: icons in `serverInfo`, on tools, resources and prompts, and
   in a Server Card are checked against the schema and, for `data:`
-  icons, against their own bytes.  `/icon` lists them and
+  icons, against their own data.  `/icon` lists them and
   `/icon save [-f] <n> <file>` writes one to a new file (`-f` replaces
   an existing one); an `http(s)` icon is
   fetched only from the origin that named it.  Icons are never shown in
@@ -132,10 +132,15 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
   filesystem keeps them (`user.xdg.origin.url` and friends on Linux,
   Where From and quarantine on macOS), so file managers show where they
   came from.  `/resource save [-f] <uri|name> <file>` writes any
-  resource the same way: text as UTF-8, a blob decoded to its bytes.  A
-  name works when only one listed resource has it.  No save
-  command writes through a symlink: without `-f` it refuses, and with
-  `-f` it replaces the link itself.
+  resource the same way: text as UTF-8, a blob decoded.  A
+  name works when only one listed resource has it.  Every `save`
+  subcommand works the same way: it writes a new file or directory,
+  `-f` replaces existing files (or writes into an existing directory),
+  and it ends with one line saying what it wrote and its size in
+  octets.  No save command writes through a symlink: without `-f` it
+  refuses, and with `-f` it replaces the link itself.  A save that
+  writes nothing, or only some of a directory's files, counts as a
+  failed line, so `--exec` exits 1.
 - **Skills**: `/skills` lists them with their files; `/skills read`
   reads a file and checks it against the size and digest from the
   listing.  A skill is a directory: `/skills save <skill> <dir>` writes
@@ -157,7 +162,7 @@ every request.  `/result` shows the last response as raw JSON, and
 `/result list` numbers its content blocks (text, images, audio,
 embedded resources, `structuredContent`); `/result show` shows it again
 as it was first shown, and `/result show <n>` only block n.  `/result save <n> <file>`
-writes one block's bytes; `all:dir <dir>` writes them all, with a
+writes one block; `all:dir <dir>` writes them all, with a
 `manifest.json`, into a new directory, and `all:zip <file>` into a zip.
 Inside those, a block keeps the last segment of its URI as its name when
 that is plainly safe (letters, digits and `._+-`), so files that refer

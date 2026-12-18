@@ -4,7 +4,7 @@
 
 A tool result's `content`, a prompt's messages' `content`, and a resource
 read's `contents` are each split into numbered blocks; `structuredContent`
-is one more.  A block's bytes are its text as UTF-8 or its base64 data
+is one more.  A block's octets are its text as UTF-8 or its base64 data
 decoded.
 
 Saving them all to a directory or a zip names each file after the last
@@ -75,15 +75,20 @@ def _str(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def content_data(contents: object) -> tuple[bytes | None, str]:
+    """The octets of a resource's contents (text as UTF-8, a blob decoded), or None and why not."""
+    contents = contents if isinstance(contents, dict) else {}
+    if isinstance(contents.get("text"), str):
+        return _text(contents["text"]), ""
+    if "blob" in contents:
+        return _decode(contents.get("blob"))
+    return None, "neither text nor blob"
+
+
 def _from_contents(n: int, res: object) -> Block:
     res = res if isinstance(res, dict) else {}
     b = Block(n, "resource", _str(res.get("mimeType")), _str(res.get("uri")), None, raw=res)
-    if isinstance(res.get("text"), str):
-        b.data = _text(res["text"])
-    elif "blob" in res:
-        b.data, b.note = _decode(res.get("blob"))
-    else:
-        b.note = "neither text nor blob"
+    b.data, b.note = content_data(res)
     return b
 
 

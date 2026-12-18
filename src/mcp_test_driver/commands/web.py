@@ -4,15 +4,15 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..color import bold, dim, yellow
+from ..color import bold, dim
 from ..diagnostics import print_findings
+from ..render import human_size
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
-from . import FORCE, Args, Command, CommandError, Param, positive_number
-from .saving import save_to_file
+from . import Args, Command, CommandError, Param, positive_number
+from .saving import Payload, SaveCommand
 
 if TYPE_CHECKING:
     from ..icons import IconRef
@@ -170,20 +170,21 @@ def _icon_line(n: int, ref: IconRef) -> str:
     if src[:5].lower() == "data:":
         got = icons.parse_data_uri(src)
         where = (f"data: ({sanitize(got)})" if isinstance(got, str)
-                 else f"data: {len(got.data)} bytes" + _bytes_are(got.data))
+                 else f"data: {human_size(len(got.data))}, {_identified(got.data)}")
     else:
         where = sanitize(src[:100]) + ("…" if len(src) > 100 else "")
     return f"  {n:>2}  {bold(ref.label)}  {dim(declared.strip())}\n      {where}"
 
 
-def _bytes_are(data: bytes) -> str:
+def _identified(data: bytes) -> str:
+    """What the data is, by its own octets: "png 16x16", or "not a recognised image"."""
     from .. import icons
 
     kind = icons.sniff(data) or (icons.SVG if icons.looks_like_svg(data) else None)
     if kind is None:
-        return ", not a recognised image"
+        return "not a recognised image"
     dims = icons.dimensions(data)
-    return f", {kind}" + (f" {dims[0]}x{dims[1]}" if dims else "")
+    return kind + (f" {dims[0]}x{dims[1]}" if dims else "")
 
 
 class Icon(Command, name="/icon", group="Diagnostics",
@@ -198,36 +199,30 @@ class Icon(Command, name="/icon", group="Diagnostics",
             print(_icon_line(n, ref))
 
 
-class IconSave(Command, parent=Icon, name="save",
-               summary="write icon n to a new file; http(s) icons are fetched only from the origin that named "
-                       "them; -f replaces an existing file, never writing through a symlink"):
-    flags = (FORCE,)
+class IconSave(SaveCommand, parent=Icon, name="save",
+               summary="write icon n to a new file; http(s) icons are fetched only from the origin that named them"):
     params = (Param("n", convert=positive_number), Param("file"))
 
-    def run(self, repl: Repl, a: Args) -> None:
-        _save_icon(repl, a.number("n"), a.path("file"), force=a.flag("force"))
+    def fetch(self, repl: Repl, a: Args) -> Payload:
+        from .. import icons
+        from ..provenance import Provenance
 
-
-def _save_icon(repl: Repl, n: int, path: Path, *, force: bool) -> None:
-    from .. import icons
-    from ..provenance import Provenance
-
-    refs = _icon_refs(repl)
-    if not 1 <= n <= len(refs):
-        raise CommandError(f"No icon {n}; /icon lists {len(refs)}.")
-    ref = refs[n - 1]
-    got = icons.load(ref, repl.fetcher())
-    if isinstance(got, str):
-        raise CommandError(got)
-    if got.origin_url is not None:
-        icons.check_fetched(repl.session.findings, ref, got.data)
-    prov = Provenance(referrer_url=ref.referrer, origin_url=got.origin_url, mime_type=got.kind,
-                      web=got.origin_url is not None)
-    save_to_file(path, got.data, prov, force=force)
-    print(dim(f"Wrote {len(got.data)} bytes{_bytes_are(got.data)} to {path}."))
-    exts = icons.RASTER_EXTENSIONS.get(got.kind or "")
-    if exts and path.suffix.lower() not in exts:
-        print(yellow(f"  The data is {got.kind}; {path.name} does not end in {' or '.join(exts)}."))
-    if got.kind == icons.SVG:
-        print(yellow("  SVG can carry script: open it only with a viewer that does not run it."))
-    print_findings(repl.session.findings.take_unshown())
+        n, path = a.number("n"), a.path("file")
+        refs = _icon_refs(repl)
+        if not 1 <= n <= len(refs):
+            raise CommandError(f"No icon {n}; /icon lists {len(refs)}.")
+        ref = refs[n - 1]
+        got = icons.load(ref, repl.fetcher())
+        if isinstance(got, str):
+            raise CommandError(got)
+        if got.origin_url is not None:
+            icons.check_fetched(repl.session.findings, ref, got.data)
+        prov = Provenance(referrer_url=ref.referrer, origin_url=got.origin_url, mime_type=got.kind,
+                          web=got.origin_url is not None)
+        warnings = []
+        exts = icons.RASTER_EXTENSIONS.get(got.kind or "")
+        if exts and path.suffix.lower() not in exts:
+            warnings.append(f"The data is {got.kind}; {path.name} does not end in {' or '.join(exts)}.")
+        if got.kind == icons.SVG:
+            warnings.append("SVG can carry script: open it only with a viewer that does not run it.")
+        return Payload(got.data, prov, f"icon {n} ({_identified(got.data)})", warnings=tuple(warnings))

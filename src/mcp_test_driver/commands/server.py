@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -14,12 +12,12 @@ from ..color import bold, dim, yellow
 from ..features import resource_names
 from ..helptext import annotation_tags, show_tool_help
 from ..messages import as_obj
+from ..results import content_data
 from ..parse import parse_args
-from ..provenance import Provenance
-from ..render import render_result
+from ..render import human_size, render_result
 from ..sanitize import sanitize, sanitize_any
-from . import FORCE, Arg, Args, Command, CommandError, Flag, Param, display_tool_name
-from .saving import quiet_trace, save_to_file
+from . import Arg, Args, Command, CommandError, Flag, Param, display_tool_name
+from .saving import Payload, SaveCommand, server_provenance
 
 if TYPE_CHECKING:
     from ..handlers import RootsHandler
@@ -72,7 +70,7 @@ def _print_resource_like(items: list[dict[str, Any]], uri_key: str) -> None:
         if mime:
             line += f"  {dim('[' + sanitize_any(mime) + ']')}"
         if isinstance(r.get("size"), int):
-            line += dim(f"  {r['size']} bytes")
+            line += dim(f"  {human_size(r['size'])}")
         print(line)
         if r.get("description"):
             print(f"    {dim(sanitize_any(r['description']))}")
@@ -92,15 +90,29 @@ class ResourceList(Command, parent=Resource, name="list", summary="list resource
         _print_resource_like(items, "uri")
 
 
-class ResourceSave(Command, parent=Resource, name="save",
+class ResourceSave(SaveCommand, parent=Resource, name="save",
                    summary="write the resource's content to a new file: text as UTF-8, a blob decoded; a name "
-                           "works when only one listed resource has it; -f replaces an existing file, never "
-                           "writing through a symlink"):
-    flags = (FORCE,)
+                           "works when only one listed resource has it"):
     params = (Param("target", complete=Arg.RESOURCE_TARGET, shown="<uri|name>"), Param("file"))
 
-    def run(self, repl: Repl, a: Args) -> None:
-        _save_resource(repl, _resource_uri(repl, a.text("target")), a.path("file"), force=a.flag("force"))
+    def fetch(self, repl: Repl, a: Args) -> Payload:
+        uri = _resource_uri(repl, a.text("target"))
+        result = repl.session.call("resources/read", {"uri": uri})
+        contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
+        if not contents:
+            raise CommandError(f"No contents at {sanitize(uri)}")
+        # A read may return several parts (a directory, say); the one named by the URI asked for is
+        # the one wanted, and otherwise the first is as good a guess as any.
+        content = next((c for c in contents if c.get("uri") == uri), contents[0])
+        data, why = content_data(content)
+        if data is None:
+            raise CommandError(f"The content at {sanitize(uri)} cannot be saved ({why}); nothing written.")
+        kind = "the UTF-8 text" if isinstance(content.get("text"), str) else "the decoded blob"
+        mime = content.get("mimeType")
+        note = f" ({sanitize_any(mime)}, as the server says)" if mime else ""
+        more = ((f"The read returned {len(contents)} parts and only this one was saved; "
+                 "/trace save -1 <file> keeps the whole response."),) if len(contents) > 1 else ()
+        return Payload(data, server_provenance(repl), f"{kind} of {sanitize(uri)}{note}", notes=more)
 
 
 def _resource_uri(repl: Repl, target: str) -> str:
@@ -116,36 +128,6 @@ def _resource_uri(repl: Repl, target: str) -> str:
         raise CommandError("\n  ".join([f"{len(uris)} resources are named {sanitize(target)!r}; "
                                           "give the URI of the one to save:", *map(sanitize, uris)]))
     return uris[0] if uris else target
-
-
-def _save_resource(repl: Repl, uri: str, path: Path, *, force: bool) -> None:
-    with quiet_trace():
-        result = repl.session.call("resources/read", {"uri": uri})
-    contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
-    if not contents:
-        raise CommandError(f"No contents at {sanitize(uri)}")
-    # A read may return several parts (a directory, say); the one named by the URI asked for is
-    # the one wanted, and otherwise the first is as good a guess as any.
-    content = next((c for c in contents if c.get("uri") == uri), contents[0])
-    if isinstance(content.get("text"), str):
-        data = content["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
-        kind = "of UTF-8 text"
-    elif isinstance(content.get("blob"), str):
-        try:
-            data = base64.b64decode(content["blob"], validate=True)
-        except binascii.Error:
-            raise CommandError(f"The blob at {sanitize(uri)} is not valid base64; nothing written.")
-        kind = "decoded from the blob"
-    else:
-        raise CommandError(f"The content at {sanitize(uri)} has neither text nor blob; nothing written.")
-    prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-    save_to_file(path, data, prov, force=force)
-    mime = content.get("mimeType")
-    note = f" ({sanitize_any(mime)}, as the server says)" if mime else ""
-    print(dim(f"Wrote {len(data)} bytes {kind}{note} to {path}.  It is server-supplied content."))
-    if len(contents) > 1:
-        print(dim(f"  The read returned {len(contents)} parts and only this one was saved; "
-                  "/trace save -1 <file> keeps the whole response."))
 
 
 class Templates(Command, name="/templates", alias="/lt", group="Resources", summary="List resource templates"):

@@ -11,23 +11,16 @@ skill's name.
 File paths come from the server, so before one becomes a local path it
 must be a plain relative path: no empty, `.` or `..` segments, nothing
 that percent-decodes to a separator, no NUL or backslash.  The tree is
-written through directory file descriptors, each opened with O_NOFOLLOW,
-so a symlink placed in the target directory cannot redirect a write
-outside it: the same confinement Go's `os.Root` gives, built from
-openat with O_NOFOLLOW on each component.
+then written with `provenance.open_tree` and `provenance.subdir`.
 """
 
 from __future__ import annotations
 
-import contextlib
-import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
 SKILL_MD = "SKILL.md"
-_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 
 
 @dataclass(frozen=True)
@@ -97,31 +90,3 @@ def resolve(source: str, skills: list[Skill]) -> Target | str:
     if len(best) > 1:
         return f"{source!r} could be in any of " + ", ".join(r for r, _ in best) + "; give the skill's path."
     return Target(None, f"{best[0][0]}/{best[0][1]}")
-
-
-def open_tree(base: Path, *, force: bool) -> int:
-    """An fd for base, created new; with force an existing directory (not a symlink) is reused.
-    The caller closes it.  Raises FileExistsError or OSError."""
-    try:
-        os.mkdir(base)
-    except FileExistsError:
-        if not force:
-            raise
-    return os.open(base, _DIR_FLAGS)
-
-
-def subdir(base_fd: int, parts: list[str]) -> int:
-    """A new fd for the directory parts/... under base_fd, made as needed, never through a symlink.
-    The caller closes it.  Raises OSError (ELOOP or ENOTDIR for a symlink or file in the way)."""
-    fd = os.dup(base_fd)
-    try:
-        for p in parts:
-            with contextlib.suppress(FileExistsError):
-                os.mkdir(p, 0o777, dir_fd=fd)
-            nxt = os.open(p, _DIR_FLAGS, dir_fd=fd)
-            os.close(fd)
-            fd = nxt
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd

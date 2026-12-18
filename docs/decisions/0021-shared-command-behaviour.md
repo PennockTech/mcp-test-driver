@@ -36,8 +36,10 @@ by the code, not remembered.
   usage of the subcommand that was typed.  Both count as a failure, so
   `--exec` exits 1.
 - Shared behaviour lives in an abstract base with a final `run()` and
-  named hooks: `OnOffCommand` (a bare command shows its setting and never
-  toggles) is the first.
+  named hooks.  `OnOffCommand`: a bare command shows its setting and
+  never toggles.  `SaveCommand`: `fetch()` returns what to write, and
+  the base adds `-f`, writes it (decision 0017) and says what it wrote,
+  with sizes in octets.
 - A renamed command keeps its old name as a hidden alias: it still
   works, but `/help` and Tab never show it.
 - `__init_subclass__` with `typing.final` is used, not a metaclass: it

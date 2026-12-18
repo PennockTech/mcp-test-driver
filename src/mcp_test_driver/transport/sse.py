@@ -46,7 +46,7 @@ class SseParser:
     def feed(self, raw: bytes) -> SseEvent | None:
         self.total_bytes += len(raw)
         if self.total_bytes > self._max:
-            raise SseLimitExceeded(f"SSE stream exceeds {self._max} bytes")
+            raise SseLimitExceeded(f"SSE stream exceeds {self._max} octets")
         line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
         if line == "":
             return self._dispatch()

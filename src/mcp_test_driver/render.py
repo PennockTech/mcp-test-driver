@@ -44,12 +44,15 @@ def error_name(code: JsonValue) -> str:
 
 
 def human_size(n: int) -> str:
-    size = float(n)
-    for unit in ("B", "KiB", "MiB"):
-        if size < 1024 or unit == "MiB":
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+    """A size in octets for people: "1 octet", "512 octets", "1.5 KiB", "64.0 MiB"."""
+    if n < 1024:
+        return f"{n} octet{'' if n == 1 else 's'}"
+    size = n / 1024
+    for unit in ("KiB", "MiB"):
+        if size < 1024:
+            return f"{size:.1f} {unit}"
         size /= 1024
-    return f"{n} B"
+    return f"{size:.1f} GiB"
 
 
 def _b64_size(data: JsonValue) -> str:

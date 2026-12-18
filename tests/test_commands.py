@@ -28,6 +28,7 @@ from mcp_test_driver.commands import (
     positive_number,
 )
 from mcp_test_driver.commands.base import parse, synopsis
+from mcp_test_driver.commands.saving import FORCE_HELP, SaveCommand
 from mcp_test_driver.helptext import show_general_help
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (fixture)
 
@@ -75,6 +76,25 @@ class TestDeclaration:
             class Bad(OnOffCommand, name="/bad", group="Session", summary="s"):
                 def run(self, repl, a):  # noqa: ANN001, ANN202  # ty: ignore[override-of-final-method]
                     pass
+
+    def test_save_declarations_checked(self, scratch_registry: None) -> None:
+        parent = type("Top", (Command,), {}, name="/top", group="Session", summary="s")
+        with pytest.raises(TypeError, match="last parameter is where to write"):
+            type("X", (SaveCommand,), {}, parent=parent, name="dump", summary="s")
+        with pytest.raises(TypeError, match="last parameter is where to write"):
+            type("X", (SaveCommand,), {"params": (Param("file", optional=True),)}, parent=parent, name="dump",
+                 summary="s")
+        with pytest.raises(TypeError, match="takes FORCE"):
+            type("X", (SaveCommand,), {"params": (Param("file"),), "flags": ()}, parent=parent, name="dump",
+                 summary="s")
+        with pytest.raises(TypeError, match=r"SaveCommand\.run\(\) is final; implement fetch\(\)"):
+            class Bad(SaveCommand, parent=parent, name="dump", summary="s"):
+                params = (Param("file"),)
+
+                def run(self, repl, a):  # noqa: ANN001, ANN202  # ty: ignore[override-of-final-method]
+                    pass
+        ok = type("X", (SaveCommand,), {"params": (Param("file"),)}, parent=parent, name="dump", summary="write it")
+        assert ok.summary == f"write it; {FORCE_HELP}" and "[-f] <file>" in parent.usage
 
     def test_duplicates_refused(self, scratch_registry: None) -> None:
         with pytest.raises(ValueError, match="duplicate command"):
@@ -150,10 +170,11 @@ class TestRegistry:
             for sub in top.subcommands.values():
                 assert synopsis(sub) in top.usage, sub.path()
 
-    def test_every_save_takes_force(self) -> None:
+    def test_every_save_is_a_save_command(self) -> None:
         for c in all_commands():
             if c.name == "save":
-                assert FORCE in c.flags and "-f replaces" in c.summary, c.path()
+                assert issubclass(c, SaveCommand) and FORCE in c.flags, c.path()
+                assert c.summary.endswith(FORCE_HELP), c.path()
 
     def test_hidden_aliases_resolve_but_are_never_shown(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert commands.HIDDEN_ALIASES  # /resources and /last at least
@@ -200,11 +221,13 @@ class TestSourceRules:
         r"\brest\.split\(": "declare params; the shared parser splits the words",
         r"def cmd_\w+\(repl": "a command is a Command subclass, not a function",
         r"save_args\(": "declare flags = (FORCE,)",
+        r"save_to_file\(|save_new_file\(|replace_file\(|open_tree\(": "subclass SaveCommand and return a Payload or Tree",
+        r"\bWrote\b": "SaveCommand says what was written",
     }
 
     @pytest.mark.parametrize("path", sorted(COMMANDS_DIR.glob("*.py")), ids=lambda p: p.name)
     def test_no_hand_rolled_boilerplate(self, path: Path) -> None:
-        if path.name == "base.py":
+        if path.name in ("base.py", "saving.py"):
             return
         text = path.read_text()
         for pattern, instead in self.FORBIDDEN.items():

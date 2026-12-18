@@ -262,13 +262,13 @@ class StdioTransport:
             if nl < 0:
                 if len(self._buf) > MAX_LINE_BYTES:
                     if not self._discarding:
-                        eprint(red(f"Server sent a line over {MAX_LINE_BYTES} bytes; discarding"))
+                        eprint(red(f"Server sent a line over {MAX_LINE_BYTES} octets; discarding"))
                     self._discarding = True
                     self._buf.clear()
                 return None
             if self._discarding or nl > MAX_LINE_BYTES:
                 if not self._discarding:
-                    eprint(red(f"Server sent a line over {MAX_LINE_BYTES} bytes; discarding"))
+                    eprint(red(f"Server sent a line over {MAX_LINE_BYTES} octets; discarding"))
                 self._discarding = False
                 del self._buf[: nl + 1]
                 continue

@@ -37,8 +37,8 @@ class TestToolResults:
             {"type": "image", "mimeType": "image/png", "data": "aGVsbG8="},
             {"type": "audio", "mimeType": "audio/wav", "data": "AAAA"},
         ]}}, capsys)
-        assert "[image image/png, 5 B]" in out
-        assert "[audio audio/wav, 3 B]" in out
+        assert "[image image/png, 5 octets]" in out
+        assert "[audio audio/wav, 3 octets]" in out
         assert "aGVsbG8" not in out
 
     def test_embedded_resource_and_link(self, capsys: Cap) -> None:
@@ -48,7 +48,7 @@ class TestToolResults:
             {"type": "resource_link", "uri": "file:///c", "name": "c", "description": "see c"},
         ]}}, capsys)
         assert "file:///a" in out and "body" in out
-        assert "[binary, 3 B]" in out
+        assert "[binary, 3 octets]" in out
         assert "[link] file:///c" in out and "see c" in out
 
     def test_structured_content_and_extras(self, capsys: Cap) -> None:
@@ -104,6 +104,6 @@ class TestErrors:
 
 
 def test_human_size() -> None:
-    assert human_size(10) == "10 B"
+    assert human_size(10) == "10 octets" and human_size(1) == "1 octet"
     assert human_size(2048) == "2.0 KiB"
     assert human_size(3 * 1024 * 1024) == "3.0 MiB"

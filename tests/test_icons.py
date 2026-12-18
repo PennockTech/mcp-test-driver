@@ -1,6 +1,6 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""Icons: identifying bytes, the lint, fetching only from the naming origin, and /icon."""
+"""Icons: identifying octets, the lint, fetching only from the naming origin, and /icon."""
 
 from __future__ import annotations
 

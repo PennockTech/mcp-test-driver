@@ -4,27 +4,25 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import os
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any, cast
 
-from ..color import bold, dim, red, yellow
+from ..color import bold, dim, yellow
 from ..diagnostics import Level, print_findings
 from ..features import APP_MIME, app_uri
 from ..messages import as_obj
+from ..results import content_data
 from ..parse import parse_args
-from ..provenance import Provenance
 from ..protocol import McpError
 from ..render import human_size, render_result
 from ..sanitize import safe_json, sanitize, sanitize_any
-from ..skillfiles import Skill, open_tree, relative_parts, skill_of, subdir
+from ..skillfiles import Skill, relative_parts, skill_of
 from ..skillfiles import resolve as resolve_skill
 from ..tasks import TASKS_EXTENSION, print_task
 from ..versions import Feature
-from . import FORCE, Arg, Args, Command, CommandError, Param
-from .saving import quiet_trace, save_to_file
+from . import Arg, Args, Command, CommandError, Param
+from .saving import Payload, SaveCommand, Skipped, Tree, TreeFile, server_provenance
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -178,19 +176,15 @@ class App(Command, name="/app", group="Resources", summary="MCP Apps: list tools
             print(dim("No MCP App resources."))
 
 
-class AppSave(Command, parent=App, name="save",
-              summary="write the HTML to a new file (it is untrusted); -f replaces an existing file, never "
-                      "writing through a symlink"):
-    flags = (FORCE,)
+class AppSave(SaveCommand, parent=App, name="save", summary="write the HTML to a new file (it is untrusted)"):
     params = (Param("target", complete=Arg.APP, shown="<tool|uri>"), Param("file"))
 
-    def run(self, repl: Repl, a: Args) -> None:
+    def fetch(self, repl: Repl, a: Args) -> Payload:
         tools = repl.cache.ensure(repl.session, "tools")
-        target, path = a.text("target"), a.path("file")
+        target = a.text("target")
         real = repl.cache.completion.real_tool_name(target)
         uri = next((u for t in tools if t.get("name") == real and (u := app_uri(t))), target)
-        with quiet_trace():
-            result = repl.session.call("resources/read", {"uri": uri})
+        result = repl.session.call("resources/read", {"uri": uri})
         contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
         html = next((c for c in contents if isinstance(c.get("text"), str)), None)
         if html is None:
@@ -198,29 +192,14 @@ class AppSave(Command, parent=App, name="save",
         if not str(html.get("mimeType", "")).startswith(APP_MIME):
             repl.session.findings.violation("app-mime", f"{sanitize(uri)} is not {APP_MIME}", "SEP-1865",
                                             level=Level.WARNING)
-        body = html["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
-        prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-        save_to_file(path, body, prov, force=a.flag("force"))
-        print(dim(f"Wrote {len(body)} bytes of UTF-8 to {path}.  It is server-supplied HTML: "
-                  "open it in a sandboxed browser profile."))
+        data, _ = content_data(html)
         ui = as_obj(html.get("_meta")).get("ui")
-        if ui:
-            print(dim(f"  _meta.ui: {safe_json(ui, indent=None)}"))
+        return Payload(cast(bytes, data), server_provenance(repl), f"the HTML of {sanitize(uri)}, as UTF-8",
+                       advice="It is server-supplied HTML: open it in a sandboxed browser profile.",
+                       notes=(f"_meta.ui: {safe_json(ui, indent=None)}",) if ui else ())
 
 
 # ── skills (SEP-2640) ──────────────────────────────────────────────────
-
-
-def _content_bytes(content: dict[str, Any]) -> bytes | None:
-    """The bytes of a text or base64 blob resource content, or None if it has neither."""
-    if isinstance(content.get("text"), str):
-        return content["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
-    if isinstance(content.get("blob"), str):
-        try:
-            return base64.b64decode(content["blob"], validate=True)
-        except ValueError:
-            return None
-    return None
 
 
 def _skills(repl: Repl) -> list[Skill]:
@@ -282,22 +261,35 @@ class SkillsRead(Command, parent=Skills, name="read", summary="read a skill file
         result = repl.session.call("resources/read", {"uri": uri})
         render_result(result)
         for content in result.get("contents", []):
-            data = _content_bytes(as_obj(content))
+            data = content_data(content)[0]
             if data is not None and _check_skill_file(repl, uri, data):
                 print(dim("  size and digest verified"))
         print_findings(repl.session.findings.take_unshown())
 
 
-class SkillsSave(Command, parent=Skills, name="save",
+class SkillsSave(SaveCommand, parent=Skills, name="save",
                  summary="write every file of a skill under a new directory, or one file of it (a skill:// URI "
                          "works too); <skill> is a name or path from /skills; files are checked against the "
-                         "listing and written even if they differ; -f replaces existing files, never writing "
-                         "through a symlink"):
-    flags = (FORCE,)
+                         "listing and written even if they differ"):
     params = (Param("target", complete=Arg.SKILL, shown="<skill>[/<path>]"), Param("path", shown="<dir|file>"))
 
-    def run(self, repl: Repl, a: Args) -> None:
-        _skill_save(repl, a.text("target"), a.path("path"), force=a.flag("force"))
+    def fetch(self, repl: Repl, a: Args) -> Payload | Tree:
+        if not repl.skills:
+            _load_skills(repl)
+        target = resolve_skill(a.text("target"), _skills(repl))
+        if isinstance(target, str):
+            raise CommandError(sanitize(target))
+        # A mismatch is reported, not refused: the files are untrusted either way, and may be what is being debugged.
+        if target.file_uri is not None:
+            data = _read_skill_file(repl, target.file_uri)
+            _check_skill_file(repl, target.file_uri, data)
+            return Payload(data, server_provenance(repl), sanitize(target.file_uri))
+        skill = cast(Skill, target.skill)
+        files = skill.files
+        if files is None:
+            raise CommandError(f"{sanitize(skill.path)} lists its files as "
+                               f"{sanitize_any(skill.entry.get('resources'))}; save them one at a time.")
+        return Tree(_skill_files(repl, skill, files), len(files), server_provenance(repl))
 
 
 def _check_skill_file(repl: Repl, uri: str, data: bytes) -> bool | None:
@@ -312,7 +304,7 @@ def _check_skill_file(repl: Repl, uri: str, data: bytes) -> bool | None:
     ok = True
     if entry.get("size") != len(data):
         repl.session.findings.violation("skill-size-mismatch",
-                                        f"{sanitize(uri)} is {len(data)} bytes, not the {sanitize_any(entry.get('size'))} "
+                                        f"{sanitize(uri)} is {len(data)} octets, not the {sanitize_any(entry.get('size'))} "
                                         "skills/list gave", "SEP-2640")
         ok = False
     if algo != "sha256":
@@ -326,81 +318,31 @@ def _check_skill_file(repl: Repl, uri: str, data: bytes) -> bool | None:
 
 
 def _read_skill_file(repl: Repl, uri: str) -> bytes:
-    with quiet_trace():
-        result = repl.session.call("resources/read", {"uri": uri})
+    result = repl.session.call("resources/read", {"uri": uri})
     contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
-    data = next((d for c in contents if (d := _content_bytes(c)) is not None), None)
+    data = next((d for c in contents if (d := content_data(c)[0]) is not None), None)
     if data is None:
         raise CommandError(f"No text or valid blob content at {sanitize(uri)}")
     return data
 
 
-def _skill_save(repl: Repl, target_name: str, path: Path, *, force: bool) -> None:
-    if not repl.skills:
-        with quiet_trace():
-            _load_skills(repl)
-    target = resolve_skill(target_name, _skills(repl))
-    if isinstance(target, str):
-        raise CommandError(sanitize(target))
-    prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-    # A mismatch is reported, not refused: the files are untrusted either way, and may be what is being debugged.
-    if target.file_uri is not None:
-        data = _read_skill_file(repl, target.file_uri)
-        _check_skill_file(repl, target.file_uri, data)
-        save_to_file(path, data, prov, force=force)
-        print(dim(f"Wrote {len(data)} bytes to {path}.  It is server-supplied: treat it as untrusted."))
-    elif target.skill is not None:
-        _save_skill_tree(repl, target.skill, path, prov, force=force)
-    print_findings(repl.session.findings.take_unshown())
-
-
-def _save_skill_tree(repl: Repl, skill: Skill, base: Path, prov: Provenance, *, force: bool) -> None:
-    files = skill.files
-    if files is None:
-        raise CommandError(f"{sanitize(skill.path)} lists its files as {sanitize_any(skill.entry.get('resources'))}; "
-                           "save them one at a time.")
-    try:
-        base_fd = open_tree(base, force=force)
-    except FileExistsError:
-        raise CommandError(f"{base} already exists; use -f to write into it.")
-    except OSError as e:
-        raise CommandError(f"Cannot use {base} as a directory: {sanitize(e.strerror or str(e))}")
-    written = total = 0
-    try:
-        for f in files:
-            uri = str(f.get("uri"))
-            parts = relative_parts(skill, uri)
-            if parts is None:
-                repl.session.findings.violation(
-                    "skill-file-outside", f"{sanitize(uri)} is not a plain path under {sanitize(skill.root)}; "
-                    "not saved", "SEP-2640")
-                continue
-            try:
-                data = _read_skill_file(repl, uri)
-            except McpError as e:
-                print(red(f"{sanitize(uri)}: {sanitize(e.message)}"))
-                continue
-            except CommandError as e:
-                print(red(str(e)))
-                continue
-            _check_skill_file(repl, uri, data)
-            try:
-                dir_fd = subdir(base_fd, parts[:-1])
-            except OSError as e:
-                print(red(f"Cannot make {base.joinpath(*parts[:-1])}: {sanitize(e.strerror or str(e))}"))
-                continue
-            try:
-                save_to_file(base.joinpath(*parts), data, prov, force=force, dir_fd=dir_fd, name=parts[-1])
-            except CommandError as e:
-                print(red(str(e)))
-                continue
-            finally:
-                os.close(dir_fd)
-            written += 1
-            total += len(data)
-    finally:
-        os.close(base_fd)
-    print(dim(f"Wrote {written} of {len(files)} files ({human_size(total)}) under {base}.  "
-              "They are server-supplied: treat them as untrusted."))
-    if written < len(files):
-        raise CommandError(f"{len(files) - written} of the files were not saved.")
+def _skill_files(repl: Repl, skill: Skill, files: list[dict[str, Any]]) -> Iterator[TreeFile | Skipped]:
+    for f in files:
+        uri = str(f.get("uri"))
+        parts = relative_parts(skill, uri)
+        if parts is None:
+            repl.session.findings.violation(
+                "skill-file-outside", f"{sanitize(uri)} is not a plain path under {sanitize(skill.root)}; "
+                "not saved", "SEP-2640")
+            yield Skipped()
+            continue
+        try:
+            data = _read_skill_file(repl, uri)
+        except McpError as e:
+            yield Skipped(f"{sanitize(uri)}: {sanitize(e.message)}")
+            continue
+        except CommandError as e:
+            yield Skipped(str(e))
+            continue
+        _check_skill_file(repl, uri, data)
+        yield TreeFile(tuple(parts), data)

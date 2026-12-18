@@ -4,19 +4,15 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim, green, red, yellow
 from ..messages import as_obj
-from ..provenance import Provenance, save_new_file
 from ..render import human_size, render_block, render_resource_contents, render_response
 from ..results import MANIFEST, Block, blocks_of, manifest, zip_of
 from ..sanitize import safe_json, sanitize
-from ..skillfiles import open_tree
-from . import FORCE, Args, Command, CommandError, Param
-from .saving import save_to_file
+from . import Args, Command, CommandError, Param
+from .saving import UNTRUSTED_MANY, Payload, SaveCommand, Tree, TreeFile, server_provenance
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -97,33 +93,31 @@ class ResultShow(Command, parent=Result, name="show",
         _show(repl.last_response, _blocks(repl), a.opt_text("n"))
 
 
-class ResultSave(Command, parent=Result, name="save",
+class ResultSave(SaveCommand, parent=Result, name="save",
                  summary="write block n (text as UTF-8, data decoded); all:dir writes every block, and "
-                         "manifest.json, into a new directory; all:zip the same, as a zip file; -f replaces "
-                         "an existing file, never writing through a symlink"):
-    flags = (FORCE,)
+                         "manifest.json, into a new directory; all:zip the same, as a zip file"):
     params = (Param("what", shown="<n|all:dir|all:zip>"), Param("path"))
 
-    def run(self, repl: Repl, a: Args) -> None:
+    def fetch(self, repl: Repl, a: Args) -> Payload | Tree:
         blocks = _blocks(repl)
         if not blocks:
             raise CommandError("The last response has no content to save.")
-        what, path, force = a.text("what"), a.path("path"), a.flag("force")
+        what = a.text("what")
         if what == "all:dir":
-            if force:
-                raise CommandError("all:dir writes a new directory; -f does not apply.")
-            _save_dir(repl, blocks, path)
-        elif what == "all:zip":
-            _save_zip(repl, blocks, path, force=force)
-        elif what.isdigit() and 1 <= int(what) <= len(blocks):
-            b = blocks[int(what) - 1]
-            if b.data is None:
-                raise CommandError(f"Block {b.number} has nothing to save: {b.note}.")
-            save_to_file(path, b.data, _prov(repl), force=force)
-            print(dim(f"Wrote block {b.number} ({len(b.data)} bytes) to {path}.  It is server-supplied content."))
-        else:
+            files = [TreeFile((b.file,), b.data) for b in blocks if b.data is not None]
+            files.append(TreeFile((MANIFEST,), manifest(blocks)))
+            return Tree(files, len(files), server_provenance(repl))
+        if what == "all:zip":
+            n = sum(b.data is not None for b in blocks)
+            return Payload(zip_of(blocks), server_provenance(repl), f"{n} block{'' if n == 1 else 's'} and {MANIFEST}, zipped,",
+                           advice=UNTRUSTED_MANY)
+        if not (what.isdigit() and 1 <= int(what) <= len(blocks)):
             raise CommandError(f"No block {sanitize(what)!r}: the last response has blocks 1 to {len(blocks)} "
                                "(/result list).")
+        b = blocks[int(what) - 1]
+        if b.data is None:
+            raise CommandError(f"Block {b.number} has nothing to save: {b.note}.")
+        return Payload(b.data, server_provenance(repl), f"block {b.number}")
 
 
 def _show(response: dict[str, Any], blocks: list[Block], n: str | None) -> None:
@@ -141,10 +135,6 @@ def _show(response: dict[str, Any], blocks: list[Block], n: str | None) -> None:
         render_block(b.raw, is_error=as_obj(response.get("result")).get("isError") is True)
 
 
-def _prov(repl: Repl) -> Provenance:
-    return Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-
-
 def _list_blocks(blocks: list[Block]) -> None:
     if not blocks:
         print(dim("The last response has no content blocks."))
@@ -159,33 +149,6 @@ def _list_blocks(blocks: list[Block]) -> None:
         if b.file:
             line += dim(f"  → {sanitize(b.file)}")
         print(line)
-
-
-def _save_dir(repl: Repl, blocks: list[Block], path: Path) -> None:
-    try:
-        fd = open_tree(path, force=False)
-    except FileExistsError:
-        raise CommandError(f"{path} already exists; all:dir writes a new directory.")
-    except OSError as e:
-        raise CommandError(f"Cannot make {path}: {sanitize(e.strerror or str(e))}")
-    prov = _prov(repl)
-    try:
-        files = [(b.file, b.data) for b in blocks if b.data is not None] + [(MANIFEST, manifest(blocks))]
-        for name, data in files:
-            save_new_file(path / name, data, prov, dir_fd=fd, name=name)
-    except OSError as e:
-        raise CommandError(f"Cannot write into {path}: {sanitize(e.strerror or str(e))}")
-    finally:
-        os.close(fd)
-    print(dim(f"Wrote {len(files) - 1} blocks and {MANIFEST} into {path}.  They are server-supplied content."))
-
-
-def _save_zip(repl: Repl, blocks: list[Block], path: Path, *, force: bool) -> None:
-    data = zip_of(blocks)
-    save_to_file(path, data, _prov(repl), force=force)
-    n = sum(b.data is not None for b in blocks)
-    print(dim(f"Wrote {n} blocks and {MANIFEST} ({len(data)} bytes zipped) to {path}.  "
-              "They are server-supplied content."))
 
 
 _OUTCOME_COLOURS = {"pass": green, "supported": green, "fail": red, "error": red, "warn": yellow}

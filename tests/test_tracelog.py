@@ -117,6 +117,6 @@ def test_list_shows_stub_and_sanitizes(capsys: pytest.CaptureFixture[str]) -> No
     assert out[0].endswith("…[dropped, 4.9 KiB]") and len(out[0]) == 80
     assert len(out[1]) == 80 and "dropped" not in out[1]
     assert out[2] == "# evil  typed"  # escape sequence and bidi override removed
-    with pytest.raises(CommandError, match="only the newest message of 1000 B or more"):
+    with pytest.raises(CommandError, match="only the newest message of 1000 octets or more"):
         trace_show(1, 1024)
     assert capsys.readouterr().out.startswith("1 <<< ")  # the preview is still shown

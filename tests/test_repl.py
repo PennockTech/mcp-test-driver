@@ -248,8 +248,10 @@ class TestCommands:
         assert (tmp_path / "d" / "style.css").read_text() == "p{}"
         r.handle_line(f"/result save all:dir {tmp_path / 'd'}")
         assert "already exists" in capsys.readouterr().out
-        r.handle_line(f"/result save -f all:dir {tmp_path / 'e'}")
-        assert "-f does not apply" in capsys.readouterr().out and not (tmp_path / "e").exists()
+        (tmp_path / "d" / "style.css").write_text("mine")
+        r.handle_line(f"/result save -f all:dir {tmp_path / 'd'}")  # -f writes into it, as for every save
+        assert "Wrote 5 files under" in capsys.readouterr().out
+        assert (tmp_path / "d" / "style.css").read_text() == "p{}"
         (tmp_path / "f").symlink_to(tmp_path / "d")
         r.handle_line(f"/result save all:dir {tmp_path / 'f'}")
         assert "already exists" in capsys.readouterr().out

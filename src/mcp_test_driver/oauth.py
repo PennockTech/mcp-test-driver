@@ -357,7 +357,7 @@ class OAuthClient:
             lines.append(f"expires: in {left}s" if left > 0 else "expires: expired")
         lines.append(f"refresh token: {'yes' if t.refresh_token else 'no'}")
         if t.access_token:
-            lines.append(f"access token: {t.access_token[:4]}… ({len(t.access_token)} chars)")
+            lines.append(f"access token: {t.access_token[:4]}… ({len(t.access_token)} characters)")
         else:
             lines.append("access token: none yet (the cached refresh token will mint one)")
         if self.cache is not None:

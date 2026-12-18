@@ -11,13 +11,12 @@ import sys
 from typing import TYPE_CHECKING
 
 from ..color import cyan_out, dim, yellow_out
-from ..provenance import Provenance
 from ..render import human_size
 from ..sanitize import sanitize
 from ..tracelog import HISTORY, Comment, Message, Unavailable, parse_size
 from ..transport.base import DEFAULT_TRACE_LIMIT, cut, set_trace_limit, trace_limit
-from . import FORCE, Args, Command, CommandError, Flag, OnOffCommand, Param, positive_number, whole_number
-from .saving import save_to_file
+from . import Args, Command, CommandError, Flag, OnOffCommand, Param, positive_number, whole_number
+from .saving import UNTRUSTED, Payload, SaveCommand, server_provenance
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -181,22 +180,17 @@ def _dropped(m: Message) -> str:
             f"{human_size(HISTORY.threshold)} or more is kept whole (see /trace keep).")
 
 
-class TraceSave(Command, parent=Trace, name="save",
-                summary="write message N, always whole, as one line of JSON; -f replaces an existing "
-                        "file, never writing through a symlink"):
-    flags = (FORCE,)
+class TraceSave(SaveCommand, parent=Trace, name="save", summary="write message N, always whole, as one line of JSON"):
     params = (Param("N", convert=message_number), Param("file"))
 
-    def run(self, repl: Repl, a: Args) -> None:
+    def fetch(self, repl: Repl, a: Args) -> Payload:
         m = _message(a.number("N"))
         if m.data is None:
             raise CommandError(_dropped(m))
-        path = a.path("file")
-        prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None), mime_type="application/json")
-        data = m.data + b"\n"
-        save_to_file(path, data, prov, force=a.flag("force"))
-        sent = "sent" if m.direction == ">>>" else "received"
-        print(dim(f"Wrote message {m.number} ({sent}, {len(data)} octets of JSON) to {path}."))
+        sent = m.direction == ">>>"
+        return Payload(m.data + b"\n", server_provenance(repl, "application/json"),
+                       f"message {m.number} ({'sent' if sent else 'received'}, JSON)",
+                       advice="" if sent else UNTRUSTED)
 
 
 class TraceKeep(Command, parent=Trace, name="keep",
