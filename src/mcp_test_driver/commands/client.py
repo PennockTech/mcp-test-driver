@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from ..color import bold, dim
 from ..sanitize import safe_json
-from . import Args, Command, OnOffCommand, Param
+from ..messages import JsonObject
+from . import Args, Command, OnOffCommand, Param, ViewCommand
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -16,22 +17,31 @@ if TYPE_CHECKING:
 _REQUIRES_RECONNECT = "Handshake-era servers see this after /reconnect."
 
 
-def _status(repl: Repl) -> None:
-    caps = repl.session.client_capabilities()
+def _client(repl: Repl) -> JsonObject:
+    session = repl.session
+    per_request = (["progress tokens"] if session.progress else []) + (
+        ["OpenTelemetry traceparent"] if session.otel else [])
+    return {"capabilities": session.client_capabilities(), "per_request": per_request}
+
+
+def _render_client(data: JsonObject) -> None:
+    caps = data["capabilities"]
     print(f"  {bold('capabilities')}: {safe_json(caps, indent=None) if caps else dim('(none)')}")
-    flags = []
-    if repl.session.progress:
-        flags.append("progress tokens")
-    if repl.session.otel:
-        flags.append("OpenTelemetry traceparent")
-    if flags:
-        print(f"  {bold('per-request')}: {', '.join(flags)}")
+    if data["per_request"]:
+        print(f"  {bold('per-request')}: {', '.join(data['per_request'])}")
 
 
-class Client(Command, name="/client", group="Client",
+def _status(repl: Repl) -> None:
+    _render_client(_client(repl))
+
+
+class Client(ViewCommand[JsonObject], name="/client", group="Client",
              summary="Show the capabilities and per-request options we send"):
-    def run(self, repl: Repl, a: Args) -> None:
-        _status(repl)
+    def provide(self, repl: Repl, a: Args) -> JsonObject:
+        return _client(repl)
+
+    def render(self, repl: Repl, data: JsonObject) -> None:
+        _render_client(data)
 
 
 class Elicitation(Command, name="/elicitation", group="Client",

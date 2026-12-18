@@ -37,6 +37,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast, final
 
+from ..color import dim
+from ..messages import JsonObject
 from ..sanitize import sanitize
 
 if TYPE_CHECKING:
@@ -507,6 +509,44 @@ class OnOffCommand(Command):
         raise NotImplementedError
 
     def show(self, repl: Repl, *, changed: bool) -> None:
+        raise NotImplementedError
+
+
+class ViewCommand[T](Command):
+    """A command that lists or shows something.  provide() gathers it as JSON-shaped data
+    (dicts, lists, strings, numbers) and never prints; render() prints it, sanitizing what a
+    server sent.  When provide() returns something empty, `empty` is printed instead."""
+
+    hook = "provide() and render()"
+    empty: ClassVar[str] = ""
+
+    @final
+    def run(self, repl: Repl, a: Args) -> None:
+        data = self.provide(repl, a)
+        repl.cache.flush_notes()
+        if not data and self.empty:
+            print(dim(self.empty))
+            return
+        self.render(repl, data)
+
+    def provide(self, repl: Repl, a: Args) -> T:
+        raise NotImplementedError
+
+    def render(self, repl: Repl, data: T) -> None:
+        raise NotImplementedError
+
+
+class ListCommand(ViewCommand[list[JsonObject]]):
+    """A list of things, each shown as lines(item)."""
+
+    hook = "provide() and lines()"
+
+    def render(self, repl: Repl, data: list[JsonObject]) -> None:
+        for item in data:
+            for line in self.lines(item):
+                print(line)
+
+    def lines(self, item: JsonObject) -> list[str]:
         raise NotImplementedError
 
 

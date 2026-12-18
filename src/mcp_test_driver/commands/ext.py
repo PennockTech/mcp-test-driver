@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 from ..color import bold, dim, yellow
 from ..diagnostics import Level, print_findings
 from ..features import APP_MIME, app_uri
-from ..messages import as_obj
+from ..messages import JsonObject, as_obj
 from ..results import content_data
 from ..parse import parse_args
 from ..protocol import McpError
@@ -21,7 +21,7 @@ from ..skillfiles import Skill, relative_parts, skill_of
 from ..skillfiles import resolve as resolve_skill
 from ..tasks import TASKS_EXTENSION, print_task
 from ..versions import Feature
-from . import Arg, Args, Command, CommandError, Param
+from . import Arg, Args, Command, CommandError, ListCommand, Param, ViewCommand
 from .saving import Payload, SaveCommand, Skipped, Tree, TreeFile, server_provenance
 
 if TYPE_CHECKING:
@@ -31,12 +31,15 @@ if TYPE_CHECKING:
 # ── declaring extensions ───────────────────────────────────────────────
 
 
-class Extension(Command, name="/extension", group="Client",
+class Extension(ViewCommand[JsonObject], name="/extension", group="Client",
                 summary="Show extensions both sides declare, or declare one ourselves"):
     own_usage = "show"
 
-    def run(self, repl: Repl, a: Args) -> None:
-        _show_extensions(repl)
+    def provide(self, repl: Repl, a: Args) -> JsonObject:
+        return _extensions(repl)
+
+    def render(self, repl: Repl, data: JsonObject) -> None:
+        _render_extensions(data)
 
 
 class ExtensionAdd(Command, parent=Extension, name="add", summary="declare (off by default)"):
@@ -46,7 +49,7 @@ class ExtensionAdd(Command, parent=Extension, name="add", summary="declare (off 
         settings = a.opt_text("settings")
         repl.session.extensions[a.text("ID")] = parse_args(settings) if settings else {}
         print(dim(f"Declared {sanitize(a.text('ID'))}.  Handshake-era servers see it after /reconnect."))
-        _show_extensions(repl)
+        _render_extensions(_extensions(repl))
 
 
 class ExtensionRemove(Command, parent=Extension, name="remove", summary="stop declaring it"):
@@ -54,22 +57,21 @@ class ExtensionRemove(Command, parent=Extension, name="remove", summary="stop de
 
     def run(self, repl: Repl, a: Args) -> None:
         repl.session.extensions.pop(a.text("ID"), None)
-        _show_extensions(repl)
+        _render_extensions(_extensions(repl))
 
 
-def _show_extensions(repl: Repl) -> None:
-    session = repl.session
-    server_ext = as_obj(session.server_capabilities.get("extensions"))
-    print(bold("Server extensions:"))
-    for k, v in server_ext.items():
-        print(f"  {sanitize_any(k)}  {dim(safe_json(v, indent=None))}")
-    if not server_ext:
-        print(dim("  (none)"))
-    print(bold("Client extensions:"))
-    for k, v in session.extensions.items():
-        print(f"  {sanitize(k)}  {dim(safe_json(v, indent=None))}")
-    if not session.extensions:
-        print(dim("  (none)"))
+def _extensions(repl: Repl) -> JsonObject:
+    return {"server": as_obj(repl.session.server_capabilities.get("extensions")),
+            "client": dict(repl.session.extensions)}
+
+
+def _render_extensions(data: JsonObject) -> None:
+    for side, title in (("server", "Server extensions:"), ("client", "Client extensions:")):
+        print(bold(title))
+        for k, v in data[side].items():
+            print(f"  {sanitize_any(k)}  {dim(safe_json(v, indent=None))}")
+        if not data[side]:
+            print(dim("  (none)"))
 
 
 # ── tasks ──────────────────────────────────────────────────────────────
@@ -96,13 +98,16 @@ class Tasks(Command, name="/tasks", group="Tools", summary="Inspect and manage t
     default = "list"
 
 
-class TasksList(Command, parent=Tasks, name="list", summary="(2025-11-25 core tasks)"):
-    def run(self, repl: Repl, a: Args) -> None:
+class TasksList(ListCommand, parent=Tasks, name="list", summary="(2025-11-25 core tasks)"):
+    empty = "No tasks."
+
+    def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
         tasks = repl.call("tasks/list").get("tasks")
-        for t in tasks if isinstance(tasks, list) else []:
-            print_task(as_obj(t))
-        if not tasks:
-            print(dim("No tasks."))
+        return [as_obj(t) for t in tasks] if isinstance(tasks, list) else []
+
+    def render(self, repl: Repl, data: list[JsonObject]) -> None:
+        for t in data:
+            print_task(t)
 
 
 _TASK_ID = Param("taskId", shown="<id>")
@@ -158,22 +163,20 @@ class TasksCancel(Command, parent=Tasks, name="cancel", summary="(tasks/cancel)"
 # ── MCP Apps (SEP-1865) ────────────────────────────────────────────────
 
 
-class App(Command, name="/app", group="Resources", summary="MCP Apps: list tools with UI resources, or save one to a file"):
+class App(ListCommand, name="/app", group="Resources", summary="MCP Apps: list tools with UI resources, or save one to a file"):
     own_usage = "list tools with ui:// resources"
+    empty = "No MCP App resources."
 
-    def run(self, repl: Repl, a: Args) -> None:
-        found = False
-        for t in repl.cache.ensure(repl.session, "tools"):
-            uri = app_uri(t)
-            if uri:
-                found = True
-                print(f"  {bold(sanitize_any(t.get('name')))} → {sanitize(uri)}")
-        for r in repl.cache.lists.get("resources", []):
-            if str(r.get("mimeType", "")).startswith(APP_MIME):
-                found = True
-                print(f"  {dim('resource')} {sanitize_any(r.get('uri'))}")
-        if not found:
-            print(dim("No MCP App resources."))
+    def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
+        tools = [{"tool": t.get("name"), "uri": uri} for t in repl.cache.ensure(repl.session, "tools")
+                 if (uri := app_uri(t))]
+        return tools + [{"resource": r.get("uri")} for r in repl.cache.lists.get("resources", [])
+                        if str(r.get("mimeType", "")).startswith(APP_MIME)]
+
+    def lines(self, item: JsonObject) -> list[str]:
+        if "tool" in item:
+            return [f"  {bold(sanitize_any(item['tool']))} → {sanitize(item['uri'])}"]
+        return [f"  {dim('resource')} {sanitize_any(item['resource'])}"]
 
 
 class AppSave(SaveCommand, parent=App, name="save", summary="write the HTML to a new file (it is untrusted)"):
@@ -221,29 +224,36 @@ def _load_skills(repl: Repl) -> None:
     repl.cache.completion.skill_targets[:] = sorted({sanitize(t) for t in targets})
 
 
-class Skills(Command, name="/skills", group="Resources",
+class Skills(ListCommand, name="/skills", group="Resources",
              summary="Skills extension: list, describe, read and save skills (verifying digests)"):
     own_usage = "list (skills/list), with each skill's files"
+    empty = "No skills listed."
 
-    def run(self, repl: Repl, a: Args) -> None:
+    def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
         _load_skills(repl)
+        out = []
         for e in repl.skills.values():
             fm = as_obj(e.get("frontmatter"))
-            print(f"  {bold(sanitize_any(fm.get('name', '?')))}  {dim(sanitize_any(e.get('uri')))}")
-            if fm.get("description"):
-                print(f"    {dim(sanitize_any(fm['description']))}")
+            item: JsonObject = {"name": fm.get("name", "?"), "uri": e.get("uri"), "description": fm.get("description")}
             skill = skill_of(e)
-            files = skill.files if skill else None
-            if files is None:
-                print(dim(f"      files: {sanitize_any(e.get('resources'))}"))
-                continue
-            for f in files:
-                parts = relative_parts(skill, str(f.get("uri"))) if skill else None
-                where = "/".join(parts) if parts else str(f.get("uri"))
-                size = f.get("size")
-                print(dim(f"      {sanitize(where)}  {human_size(size) if isinstance(size, int) else '?'}"))
-        if not repl.skills:
-            print(dim("No skills listed."))
+            if skill is None or skill.files is None:
+                item["resources"] = e.get("resources")
+            else:
+                item["files"] = [{"path": "/".join(parts) if (parts := relative_parts(skill, str(f.get("uri"))))
+                                  else str(f.get("uri")), "size": f.get("size")} for f in skill.files]
+            out.append(item)
+        return out
+
+    def lines(self, item: JsonObject) -> list[str]:
+        out = [f"  {bold(sanitize_any(item['name']))}  {dim(sanitize_any(item['uri']))}"]
+        if item["description"]:
+            out.append(f"    {dim(sanitize_any(item['description']))}")
+        if "files" not in item:
+            return [*out, dim(f"      files: {sanitize_any(item['resources'])}")]
+        for f in item["files"]:
+            size = f["size"]
+            out.append(dim(f"      {sanitize(f['path'])}  {human_size(size) if isinstance(size, int) else '?'}"))
+        return out
 
 
 class SkillsGet(Command, parent=Skills, name="get", summary="(skills/get)"):

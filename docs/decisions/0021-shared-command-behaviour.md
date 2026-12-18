@@ -39,7 +39,11 @@ by the code, not remembered.
   named hooks.  `OnOffCommand`: a bare command shows its setting and
   never toggles.  `SaveCommand`: `fetch()` returns what to write, and
   the base adds `-f`, writes it (decision 0017) and says what it wrote,
-  with sizes in octets.
+  with sizes in octets.  `ViewCommand` and `ListCommand`, for commands
+  that list or show: `provide()` returns JSON-shaped data and never
+  prints, `render()` (or `lines()` per item) prints it, and an empty
+  result prints the class's `empty` line.  The data can later be
+  reached without the terminal (`--json`, result variables).
 - A command that shows a server's reply sends it with `repl.call()` or
   shows it with `repl.show()`, so the reply is the last response that
   `/result` shows raw and saves.

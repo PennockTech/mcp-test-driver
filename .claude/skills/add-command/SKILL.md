@@ -62,6 +62,11 @@ A mistake in the declaration is a `TypeError` at import that points here.
    under a directory, which may be a generator).  It adds `-f` and its
    help, quietens the trace, writes with provenance and never through a
    symlink, and prints the one "Wrote ..." line.
+   A command that lists or shows something is a `ListCommand` (implement
+   `provide()` returning a list of JSON objects, and `lines(item)`) or a
+   `ViewCommand[T]` (`provide()` and `render()`).  `provide()` gathers
+   JSON-shaped data and never prints; set `empty` for the line shown
+   when there is nothing.
    Their `run()` is `typing.final`; overriding it is refused at import.  If
    several commands would share a new behaviour, add a base to
    `base.py` with a final `run()` and a `hook` naming what subclasses

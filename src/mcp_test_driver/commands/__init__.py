@@ -22,9 +22,11 @@ from .base import (
     Command,
     CommandError,
     Flag,
+    ListCommand,
     OnOffCommand,
     Param,
     UsageError,
+    ViewCommand,
     all_words,
     by_group,
     display_tool_name,
@@ -36,7 +38,8 @@ from .base import (
 
 __all__ = [
     "ALIASES", "BUILTIN_PREFIX", "FORCE", "GROUPS", "HIDDEN_ALIASES", "ON_OFF", "REGISTRY", "Arg", "Args",
-    "Command", "CommandError", "Flag", "OnOffCommand", "Param", "UsageError", "all_words", "by_group",
+    "Command", "CommandError", "Flag", "ListCommand", "OnOffCommand", "Param", "UsageError", "ViewCommand",
+    "all_words", "by_group",
     "display_tool_name", "on_off", "positive_number", "resolve", "whole_number",
 ]
 

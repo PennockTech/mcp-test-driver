@@ -88,7 +88,10 @@ declaration when the class is created, registers it, and derives from it
 the dispatch, the parsing of its words, its usage text, `/help` and Tab
 completion.  A handler raises `UsageError` or `CommandError` instead of
 printing; the REPL prints them and counts the failure, so `--exec` exits
-1.  A line that does not start with `/` is a tool call.  Tool names are
+1.  Shared behaviour lives in base classes with a final `run()`:
+`OnOffCommand` (settings), `SaveCommand` (`commands/saving.py`: writing
+server content to files) and `ViewCommand`/`ListCommand` (gather
+JSON-shaped data in `provide()`, print it in `render()`).  A line that does not start with `/` is a tool call.  Tool names are
 displayed through `display_tool_name()`, which strips the `/` prefix, so
 a server cannot shadow a builtin; the server's real name is kept for the
 call.

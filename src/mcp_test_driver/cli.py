@@ -422,8 +422,7 @@ def run_card_report(args: argparse.Namespace) -> int:
             "target": target[0],
             "card_url": rep.card_url,
             "card": rep.card,
-            "findings": [{"level": f.level.name.lower(), "kind": str(f.kind), "code": f.code,
-                          "message": f.message, "spec_ref": f.spec_ref} for f in log],
+            "findings": [f.as_dict() for f in log],
             "result": ["pass", "fail", "not-found"][status],
         }
         print(safe_json(json.loads(json.dumps(doc, default=str))))
@@ -468,8 +467,7 @@ def run_batch(session: McpSession, repl: Repl, args: argparse.Namespace) -> int:
                        "instructions": session.state.instructions},
             "probes": [r.as_dict() for r in probes],
             "checks": [r.as_dict() for r in checks],
-            "findings": [{"level": f.level.name.lower(), "kind": str(f.kind), "code": f.code,
-                          "message": f.message, "spec_ref": f.spec_ref} for f in session.findings],
+            "findings": [f.as_dict() for f in session.findings],
             "result": "fail" if failed else "pass",
         }
         # Server-supplied strings are sanitized, as for any other output.

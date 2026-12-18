@@ -8,6 +8,7 @@ the shared helpers fails the source scan at the end.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,11 +26,13 @@ from mcp_test_driver.commands import (
     OnOffCommand,
     Param,
     UsageError,
+    ViewCommand,
     positive_number,
 )
 from mcp_test_driver.commands.base import parse, synopsis
 from mcp_test_driver.commands.saving import FORCE_HELP, SaveCommand
 from mcp_test_driver.helptext import show_general_help
+from mcp_test_driver.protocol import McpError
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (fixture)
 
 COMMANDS_DIR = Path(commands.__file__).parent
@@ -184,6 +187,27 @@ class TestRegistry:
             assert commands.resolve(alias) is commands.REGISTRY[name]
             assert alias not in commands.all_words()
             assert not re.search(rf"(^|\s){re.escape(alias)}(\s|$)", shown), alias
+
+    def test_views_provide_json_without_printing(self, make_repl: ReplFactory,  # noqa: F811
+                                                 capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"resources": [{"uri": "file:///a", "name": "a", "size": 3}],
+                       "templates": [{"uriTemplate": "file:///{x}", "name": "t"}],
+                       "prompts": [{"name": "p", "arguments": [{"name": "x", "required": True}]}]})
+        r.handle_line("echo text=hi")  # something for /result
+        capsys.readouterr()
+        views = [c for c in all_commands() if issubclass(c, ViewCommand)]
+        assert {"/list", "/prompts", "/templates", "/features", "/findings", "/icon"} <= {c.path() for c in views}
+        for c in views:
+            try:
+                data = c().provide(r, parse(c.params, c.flags, ""))
+            except McpError:  # the fake does not serve tasks/list or skills/list
+                continue
+            json.dumps(data)
+            assert capsys.readouterr().out == "", c.path()
+        r.cache.flush_notes()
+        capsys.readouterr()
+        r.handle_line("/resource")
+        assert "file:///a" in capsys.readouterr().out
 
     def test_unknown_subcommand_is_a_counted_failure(self, make_repl: ReplFactory,  # noqa: F811
                                                      capsys: pytest.CaptureFixture[str]) -> None:

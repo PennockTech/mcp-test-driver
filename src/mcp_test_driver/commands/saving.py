@@ -108,6 +108,7 @@ class SaveCommand(Command):
         path, force = a.path(self.params[-1].name), a.flag("force")
         with quiet_trace():
             got = self.fetch(repl, a)
+            repl.cache.flush_notes()
             if isinstance(got, Tree):  # its files may be fetched as they are written
                 _write_tree(path, got, force=force)
                 return

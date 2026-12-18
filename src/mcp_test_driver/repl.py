@@ -53,6 +53,14 @@ class SessionCache:
     lists: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     stale: set[str] = field(default_factory=set)
     completion: CompletionState = field(default_factory=CompletionState)
+    # What fetching had to say (asked without the capability, a list that failed), kept
+    # rather than printed so code that gathers data never prints; see flush_notes().
+    notes: list[str] = field(default_factory=list)
+
+    def flush_notes(self) -> None:
+        for note in self.notes:
+            print(note)
+        self.notes.clear()
 
     @property
     def tools(self) -> list[dict[str, Any]]:
@@ -93,6 +101,7 @@ class SessionCache:
                 self.fetch(session, kind, quiet=kind == "tools" and cap not in caps)
         self.stale.clear()
         self.rebuild_completion()
+        self.flush_notes()
 
     def fetch(self, session: McpSession, kind: str, *, quiet: bool = False) -> list[dict[str, Any]]:
         method, key, cap = LISTS[kind]
@@ -100,7 +109,7 @@ class SessionCache:
             items = session._paginated_list(method, key)
         except (McpError, TransportError, ConnectionError) as e:
             if not quiet:
-                print(red(f"{method} failed: {e}"))
+                self.notes.append(red(f"{method} failed: {e}"))
             items = []
         else:
             if cap not in session.server_capabilities and items:
@@ -120,7 +129,7 @@ class SessionCache:
             return self.lists[kind]
         cap = LISTS[kind][2]
         if kind not in self.lists and cap not in session.server_capabilities:
-            print(dim(f"Server does not advertise {cap!r}; asking anyway."))
+            self.notes.append(dim(f"Server does not advertise {cap!r}; asking anyway."))
         items = self.fetch(session, kind)
         self.rebuild_completion()
         return items
@@ -202,10 +211,12 @@ class Repl:
             self.session.pump()
         except TransportError as e:
             print(red(f"Transport error: {e}"))
+        self.cache.flush_notes()
         if self.cache.stale:
             for kind in sorted(self.cache.stale):
                 if kind in self.cache.lists:
                     self.cache.fetch(self.session, kind)
+            self.cache.flush_notes()
             self.cache.stale.clear()
             self.cache.rebuild_completion()
             setup_readline(self.cache.completion)

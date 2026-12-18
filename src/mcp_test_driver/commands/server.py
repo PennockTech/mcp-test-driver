@@ -6,18 +6,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..color import bold, dim, yellow
 from ..features import resource_names
 from ..helptext import annotation_tags, show_tool_help
-from ..messages import as_obj
+from ..messages import JsonObject, as_obj
 from ..results import content_data
 from ..parse import parse_args
 from ..protocol import completion_params
 from ..render import human_size, render_result
 from ..sanitize import sanitize, sanitize_any
-from . import Arg, Args, Command, CommandError, Flag, Param, display_tool_name
+from . import Arg, Args, Command, CommandError, Flag, ListCommand, Param, ViewCommand, display_tool_name
 from .saving import Payload, SaveCommand, server_provenance
 
 if TYPE_CHECKING:
@@ -28,26 +28,31 @@ if TYPE_CHECKING:
 # ── tools ──────────────────────────────────────────────────────────────
 
 
-class ToolList(Command, name="/list", alias="/l", group="Tools", summary="List available tools"):
-    def run(self, repl: Repl, a: Args) -> None:
-        tools = repl.cache.ensure(repl.session, "tools")
-        if not tools:
-            print(dim("No tools available."))
-            return
-        for t in tools:
-            raw = t.get("name")
-            if not isinstance(raw, str):
-                continue
-            name = display_tool_name(raw)
-            title = t.get("title")
-            desc = sanitize_any(t.get("description", "")).split("\n", 1)[0]
-            line = f"  {bold(name)}"
-            if title:
-                line += f" ({sanitize_any(title)})"
-            tags = annotation_tags(t)
-            if tags:
-                line += " " + yellow("[" + ", ".join(tags) + "]")
-            print(f"{line}: {dim(desc)}")
+class _CachedList(ListCommand):
+    """One of the server's lists, fetched through the cache (on demand, with a note, if not advertised)."""
+
+    kind: ClassVar[str] = ""
+
+    def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
+        return repl.cache.ensure(repl.session, self.kind)
+
+
+class ToolList(_CachedList, name="/list", alias="/l", group="Tools", summary="List available tools"):
+    kind = "tools"
+    empty = "No tools available."
+
+    def lines(self, item: JsonObject) -> list[str]:
+        raw = item.get("name")
+        if not isinstance(raw, str):
+            return []
+        line = f"  {bold(display_tool_name(raw))}"
+        if item.get("title"):
+            line += f" ({sanitize_any(item['title'])})"
+        tags = annotation_tags(item)
+        if tags:
+            line += " " + yellow("[" + ", ".join(tags) + "]")
+        first_line = sanitize_any(item.get("description", "")).split("\n", 1)[0]
+        return [f"{line}: {dim(first_line)}"]
 
 
 class Describe(Command, name="/describe", alias="/d", group="Tools", summary="Show a tool's full definition"):
@@ -60,21 +65,17 @@ class Describe(Command, name="/describe", alias="/d", group="Tools", summary="Sh
 # ── resources ──────────────────────────────────────────────────────────
 
 
-def _print_resource_like(items: list[dict[str, Any]], uri_key: str) -> None:
-    for r in items:
-        uri = sanitize_any(r.get(uri_key, "?"))
-        name = r.get("title") or r.get("name")
-        mime = r.get("mimeType")
-        line = f"  {bold(uri)}"
-        if name:
-            line += f"  {sanitize_any(name)}"
-        if mime:
-            line += f"  {dim('[' + sanitize_any(mime) + ']')}"
-        if isinstance(r.get("size"), int):
-            line += dim(f"  {human_size(r['size'])}")
-        print(line)
-        if r.get("description"):
-            print(f"    {dim(sanitize_any(r['description']))}")
+def _resource_like_lines(r: JsonObject, uri_key: str) -> list[str]:
+    name = r.get("title") or r.get("name")
+    mime = r.get("mimeType")
+    line = f"  {bold(sanitize_any(r.get(uri_key, '?')))}"
+    if name:
+        line += f"  {sanitize_any(name)}"
+    if mime:
+        line += f"  {dim('[' + sanitize_any(mime) + ']')}"
+    if isinstance(r.get("size"), int):
+        line += dim(f"  {human_size(r['size'])}")
+    return [line] + ([f"    {dim(sanitize_any(r['description']))}"] if r.get("description") else [])
 
 
 class Resource(Command, name="/resource", alias="/lr", hidden_alias=("/resources",), group="Resources",
@@ -82,13 +83,12 @@ class Resource(Command, name="/resource", alias="/lr", hidden_alias=("/resources
     default = "list"
 
 
-class ResourceList(Command, parent=Resource, name="list", summary="list resources"):
-    def run(self, repl: Repl, a: Args) -> None:
-        items = repl.cache.ensure(repl.session, "resources")
-        if not items:
-            print(dim("No resources available."))
-            return
-        _print_resource_like(items, "uri")
+class ResourceList(_CachedList, parent=Resource, name="list", summary="list resources"):
+    kind = "resources"
+    empty = "No resources available."
+
+    def lines(self, item: JsonObject) -> list[str]:
+        return _resource_like_lines(item, "uri")
 
 
 class ResourceSave(SaveCommand, parent=Resource, name="save",
@@ -131,13 +131,12 @@ def _resource_uri(repl: Repl, target: str) -> str:
     return uris[0] if uris else target
 
 
-class Templates(Command, name="/templates", alias="/lt", group="Resources", summary="List resource templates"):
-    def run(self, repl: Repl, a: Args) -> None:
-        items = repl.cache.ensure(repl.session, "templates")
-        if not items:
-            print(dim("No resource templates available."))
-            return
-        _print_resource_like(items, "uriTemplate")
+class Templates(_CachedList, name="/templates", alias="/lt", group="Resources", summary="List resource templates"):
+    kind = "templates"
+    empty = "No resource templates available."
+
+    def lines(self, item: JsonObject) -> list[str]:
+        return _resource_like_lines(item, "uriTemplate")
 
 
 class Read(Command, name="/read", alias="/r", group="Resources", summary="Read a resource by URI"):
@@ -167,33 +166,22 @@ class Unsubscribe(Command, name="/unsubscribe", alias="/unsub", group="Resources
 # ── prompts ────────────────────────────────────────────────────────────
 
 
-class Prompts(Command, name="/prompts", alias="/lp", group="Prompts", summary="List prompts"):
-    def run(self, repl: Repl, a: Args) -> None:
-        _print_prompts(repl)
+class Prompts(_CachedList, name="/prompts", alias="/lp", group="Prompts", summary="List prompts"):
+    kind = "prompts"
+    empty = "No prompts available."
 
-
-def _print_prompts(repl: Repl) -> None:
-    prompts = repl.cache.ensure(repl.session, "prompts")
-    if not prompts:
-        print(dim("No prompts available."))
-        return
-    for p in prompts:
-        name = sanitize_any(p.get("name", "?"))
-        title = p.get("title")
-        desc = sanitize_any(p.get("description", ""))
-        head = f"  {bold(name)}"
-        if title:
-            head += f" ({sanitize_any(title)})"
-        print(f"{head}: {dim(desc)}")
-        args = p.get("arguments", [])
-        if isinstance(args, list):
-            for arg in args:
-                if not isinstance(arg, dict):
-                    continue
-                aname = sanitize_any(arg.get("name", "?"))
-                adesc = sanitize_any(arg.get("description", ""))
+    def lines(self, item: JsonObject) -> list[str]:
+        head = f"  {bold(sanitize_any(item.get('name', '?')))}"
+        if item.get("title"):
+            head += f" ({sanitize_any(item['title'])})"
+        out = [f"{head}: {dim(sanitize_any(item.get('description', '')))}"]
+        args = item.get("arguments", [])
+        for arg in args if isinstance(args, list) else []:
+            if isinstance(arg, dict):
                 req = " (required)" if arg.get("required") else ""
-                print(f"    {bold(aname + '=')}{req}  {dim(adesc)}")
+                out.append(f"    {bold(sanitize_any(arg.get('name', '?')) + '=')}{req}  "
+                           f"{dim(sanitize_any(arg.get('description', '')))}")
+        return out
 
 
 def _string_args(args: dict[str, Any]) -> dict[str, str]:
@@ -319,18 +307,23 @@ class LogLevel(Command, name="/loglevel", alias="/ll", group="Server", summary="
         print(dim(f"Log level set to {sanitize(level)}."))
 
 
-class Roots(Command, name="/roots", group="Server", summary="Show or change the roots capability"):
+class Roots(ViewCommand[JsonObject], name="/roots", group="Server", summary="Show or change the roots capability"):
     own_usage = "show roots"
 
-    def run(self, repl: Repl, a: Args) -> None:
+    def provide(self, repl: Repl, a: Args) -> JsonObject:
         handler = repl.session.roots_handler
         if handler is None:
+            return {"enabled": False}
+        return {"enabled": True, "base": str(handler.base), "roots": list(handler.roots)}
+
+    def render(self, repl: Repl, data: JsonObject) -> None:
+        if not data["enabled"]:
             print(dim("Roots: disabled"))
             print(dim("  Use /roots on [path] to enable, then /reconnect."))
             return
         print(bold("Roots: enabled"))
-        print(f"  Base: {handler.base}")
-        for r in handler.roots:
+        print(f"  Base: {data['base']}")
+        for r in data["roots"]:
             print(f"  {dim(r['uri'])}  {r.get('name', '')}")
 
 

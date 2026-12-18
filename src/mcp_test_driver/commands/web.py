@@ -11,7 +11,8 @@ from ..diagnostics import print_findings
 from ..render import human_size
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
-from . import Args, Command, CommandError, Param, positive_number
+from ..messages import JsonObject
+from . import Args, Command, CommandError, ListCommand, Param, positive_number
 from .saving import Payload, SaveCommand
 
 if TYPE_CHECKING:
@@ -158,22 +159,16 @@ def _icon_refs(repl: Repl) -> list[IconRef]:
     return refs
 
 
-def _icon_line(n: int, ref: IconRef) -> str:
+def _icon_item(n: int, ref: IconRef) -> JsonObject:
+    """An icon as /icon lists it: the declaration, and for a data: URI what its data is."""
     from .. import icons
 
-    icon = ref.icon if isinstance(ref.icon, dict) else {}
-    declared = " ".join(sanitize_any(icon[k]) for k in ("mimeType", "theme") if isinstance(icon.get(k), str))
-    sizes = icon.get("sizes")
-    if isinstance(sizes, list):
-        declared += " " + ",".join(sanitize_any(s) for s in sizes)
-    src = ref.src or ""
-    if src[:5].lower() == "data:":
-        got = icons.parse_data_uri(src)
-        where = (f"data: ({sanitize(got)})" if isinstance(got, str)
-                 else f"data: {human_size(len(got.data))}, {_identified(got.data)}")
-    else:
-        where = sanitize(src[:100]) + ("…" if len(src) > 100 else "")
-    return f"  {n:>2}  {bold(ref.label)}  {dim(declared.strip())}\n      {where}"
+    item: JsonObject = {"number": n, "label": ref.label, "icon": ref.icon, "src": ref.src or ""}
+    if item["src"][:5].lower() == "data:":
+        got = icons.parse_data_uri(item["src"])
+        item["data"] = ({"error": got} if isinstance(got, str)
+                        else {"size": len(got.data), "identified": _identified(got.data)})
+    return item
 
 
 def _identified(data: bytes) -> str:
@@ -187,16 +182,28 @@ def _identified(data: bytes) -> str:
     return kind + (f" {dims[0]}x{dims[1]}" if dims else "")
 
 
-class Icon(Command, name="/icon", group="Diagnostics",
+class Icon(ListCommand, name="/icon", group="Diagnostics",
            summary="List the server's icons, or save one to a file (icons are never displayed)"):
     own_usage = "list icons from serverInfo, tools, resources, prompts and the last /server-card"
+    empty = "No icons declared.  A Server Card's icons are listed after /server-card."
 
-    def run(self, repl: Repl, a: Args) -> None:
-        refs = _icon_refs(repl)
-        if not refs:
-            print(dim("No icons declared.  A Server Card's icons are listed after /server-card."))
-        for n, ref in enumerate(refs, 1):
-            print(_icon_line(n, ref))
+    def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
+        return [_icon_item(n, ref) for n, ref in enumerate(_icon_refs(repl), 1)]
+
+    def lines(self, item: JsonObject) -> list[str]:
+        icon = item["icon"] if isinstance(item["icon"], dict) else {}
+        declared = " ".join(sanitize_any(icon[k]) for k in ("mimeType", "theme") if isinstance(icon.get(k), str))
+        sizes = icon.get("sizes")
+        if isinstance(sizes, list):
+            declared += " " + ",".join(sanitize_any(s) for s in sizes)
+        data, src = item.get("data"), item["src"]
+        if data is None:
+            where = sanitize(src[:100]) + ("…" if len(src) > 100 else "")
+        elif "error" in data:
+            where = f"data: ({sanitize(data['error'])})"
+        else:
+            where = f"data: {human_size(data['size'])}, {data['identified']}"
+        return [f"  {item['number']:>2}  {bold(item['label'])}  {dim(declared.strip())}", f"      {where}"]
 
 
 class IconSave(SaveCommand, parent=Icon, name="save",
