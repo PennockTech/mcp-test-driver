@@ -261,7 +261,15 @@ class Repl:
             print(red(f"Unexpected error: {type(e).__name__}: {sanitize(str(e))}"))
         return True
 
+    def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Send a request whose reply the command shows, and return its result (or raise
+        McpError).  The reply becomes the last response, for /result."""
+        resp = self.session.send_request(method, params)
+        self.last_response = resp
+        return self.session.result_of(method, resp)
+
     def show(self, resp: dict[str, Any]) -> None:
+        """Show a reply in full; it becomes the last response, for /result."""
         self.last_response = resp
         if "error" in resp:
             self.failures += 1

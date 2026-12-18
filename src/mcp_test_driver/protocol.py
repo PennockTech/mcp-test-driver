@@ -111,6 +111,15 @@ class ServerState:
 NotificationListener = Callable[[JsonObject], None]
 
 
+def completion_params(ref: JsonObject, argument_name: str, argument_value: str,
+                      context: dict[str, str] | None = None) -> JsonObject:
+    """The params of completion/complete."""
+    params: JsonObject = {"ref": ref, "argument": {"name": argument_name, "value": argument_value}}
+    if context:
+        params["context"] = {"arguments": context}
+    return params
+
+
 class McpSession:
     """One logical connection to an MCP server, over any transport."""
 
@@ -503,7 +512,10 @@ class McpSession:
 
     def call(self, method: str, params: JsonObject | None = None, **kw: Any) -> JsonObject:
         """Send a request; return its result, or raise McpError."""
-        resp = self.send_request(method, params, **kw)
+        return self.result_of(method, self.send_request(method, params, **kw))
+
+    def result_of(self, method: str, resp: JsonObject) -> JsonObject:
+        """A response's result, or raise McpError; a result that is not an object is a finding."""
         err = error_from(resp)
         if err is not None:
             raise err
@@ -695,12 +707,6 @@ class McpSession:
     def read_resource(self, uri: str) -> JsonObject:
         return self.send_request("resources/read", {"uri": uri})
 
-    def subscribe_resource(self, uri: str) -> None:
-        self.call("resources/subscribe", {"uri": uri})
-
-    def unsubscribe_resource(self, uri: str) -> None:
-        self.call("resources/unsubscribe", {"uri": uri})
-
     def list_prompts(self) -> list[JsonObject]:
         return self._paginated_list("prompts/list", "prompts")
 
@@ -712,9 +718,6 @@ class McpSession:
 
     def ping(self) -> JsonObject:
         return self.call("ping")
-
-    def set_log_level(self, level: str) -> JsonObject:
-        return self.call("logging/setLevel", {"level": level})
 
     def complete(
         self,
@@ -728,13 +731,7 @@ class McpSession:
         ref is {"type": "ref/prompt", "name": ...} or
         {"type": "ref/resource", "uri": ...}.
         """
-        params: JsonObject = {
-            "ref": ref,
-            "argument": {"name": argument_name, "value": argument_value},
-        }
-        if context:
-            params["context"] = {"arguments": context}
-        return self.call("completion/complete", params)
+        return self.call("completion/complete", completion_params(ref, argument_name, argument_value, context))
 
     # ── client capabilities ────────────────────────────────────────────
 

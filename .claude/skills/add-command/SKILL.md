@@ -80,8 +80,11 @@ A mistake in the declaration is a `TypeError` at import that points here.
    - Never refuse because the negotiated revision lacks the method.  Send
      it; the session records a note.  Use `repl.session.spec` only to
      choose a default mechanism.
-   - Call the session (`repl.session.call(...)` or a typed method on
-     `McpSession`); do not build JSON-RPC IDs yourself.
+   - Send a request whose reply the command shows with `repl.call(...)`
+     (returns the result) or show a whole reply with `repl.show(...)`,
+     so `/result` can show and save it.  Requests the user does not see
+     (fetching lists, reading what a save writes) use `repl.session`.
+     Never build JSON-RPC IDs yourself.
    - Fetch lists through `repl.cache`, so unadvertised lists are fetched
      on demand with a note.
    - **Renaming** a command or subcommand: the new name is `name=`, the

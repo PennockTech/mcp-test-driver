@@ -266,6 +266,18 @@ class TestCommands:
         out = capsys.readouterr().out
         assert "/result" in out and "/last" not in out
 
+    def test_every_shown_reply_is_the_last_response(self, make_repl: ReplFactory) -> None:
+        r = make_repl({"completions": ["alpha"], "prompts": [{"name": "p", "arguments": [{"name": "x"}]}]})
+        for line, method in [("/ping", None), ("/complete prompt p x=a", "completion/complete"),
+                             ("/subscribe file:///a", None), ("/loglevel --rpc info", None),
+                             ('/raw {"jsonrpc":"2.0","id":900,"method":"ping"}', None)]:
+            r.last_response = None
+            r.handle_line(line)
+            assert r.last_response is not None and "result" in r.last_response, line
+            if method == "completion/complete":
+                assert r.last_response["result"]["completion"]["values"] == ["alpha"]
+        assert r.last_response["id"] == 900
+
     def test_result_show_read_and_structured(self, make_repl: ReplFactory,
                                              capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl({"resource_contents": {"file:///a": [{"uri": "file:///a", "text": '{"k": [1, 2]}'}]},

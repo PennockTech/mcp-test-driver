@@ -15,7 +15,7 @@ from ..messages import as_obj
 from ..results import content_data
 from ..parse import parse_args
 from ..protocol import McpError
-from ..render import human_size, render_result
+from ..render import human_size
 from ..sanitize import safe_json, sanitize, sanitize_any
 from ..skillfiles import Skill, relative_parts, skill_of
 from ..skillfiles import resolve as resolve_skill
@@ -98,7 +98,7 @@ class Tasks(Command, name="/tasks", group="Tools", summary="Inspect and manage t
 
 class TasksList(Command, parent=Tasks, name="list", summary="(2025-11-25 core tasks)"):
     def run(self, repl: Repl, a: Args) -> None:
-        tasks = repl.session.call("tasks/list").get("tasks")
+        tasks = repl.call("tasks/list").get("tasks")
         for t in tasks if isinstance(tasks, list) else []:
             print_task(as_obj(t))
         if not tasks:
@@ -112,7 +112,7 @@ class TasksGet(Command, parent=Tasks, name="get", summary="(tasks/get)"):
     params = (_TASK_ID,)
 
     def run(self, repl: Repl, a: Args) -> None:
-        print_task(repl.session.call("tasks/get", {"taskId": a.text("taskId")}))
+        print_task(repl.call("tasks/get", {"taskId": a.text("taskId")}))
 
 
 class TasksWait(Command, parent=Tasks, name="wait", summary="follow until done"):
@@ -139,8 +139,8 @@ class TasksUpdate(Command, parent=Tasks, name="update", summary="(extension: inp
 
     def run(self, repl: Repl, a: Args) -> None:
         text = a.opt_text("responses")
-        repl.session.call("tasks/update", {"taskId": a.text("taskId"),
-                                           "inputResponses": parse_args(text) if text else {}})
+        repl.call("tasks/update", {"taskId": a.text("taskId"),
+                                   "inputResponses": parse_args(text) if text else {}})
         print(dim("Sent."))
 
 
@@ -148,7 +148,7 @@ class TasksCancel(Command, parent=Tasks, name="cancel", summary="(tasks/cancel)"
     params = (_TASK_ID,)
 
     def run(self, repl: Repl, a: Args) -> None:
-        result = repl.session.call("tasks/cancel", {"taskId": a.text("taskId")})
+        result = repl.call("tasks/cancel", {"taskId": a.text("taskId")})
         if result:
             print_task(result)
         else:
@@ -250,7 +250,7 @@ class SkillsGet(Command, parent=Skills, name="get", summary="(skills/get)"):
     params = (Param("uri"),)
 
     def run(self, repl: Repl, a: Args) -> None:
-        render_result(repl.session.call("skills/get", {"uri": a.text("uri")}))
+        repl.show(repl.session.send_request("skills/get", {"uri": a.text("uri")}))
 
 
 class SkillsRead(Command, parent=Skills, name="read", summary="read a skill file, checking its listed size and digest"):
@@ -258,9 +258,9 @@ class SkillsRead(Command, parent=Skills, name="read", summary="read a skill file
 
     def run(self, repl: Repl, a: Args) -> None:
         uri = a.text("uri")
-        result = repl.session.call("resources/read", {"uri": uri})
-        render_result(result)
-        for content in result.get("contents", []):
+        resp = repl.session.send_request("resources/read", {"uri": uri})
+        repl.show(resp)
+        for content in as_obj(resp.get("result")).get("contents", []):
             data = content_data(content)[0]
             if data is not None and _check_skill_file(repl, uri, data):
                 print(dim("  size and digest verified"))

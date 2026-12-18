@@ -40,6 +40,9 @@ by the code, not remembered.
   never toggles.  `SaveCommand`: `fetch()` returns what to write, and
   the base adds `-f`, writes it (decision 0017) and says what it wrote,
   with sizes in octets.
+- A command that shows a server's reply sends it with `repl.call()` or
+  shows it with `repl.show()`, so the reply is the last response that
+  `/result` shows raw and saves.
 - A renamed command keeps its old name as a hidden alias: it still
   works, but `/help` and Tab never show it.
 - `__init_subclass__` with `typing.final` is used, not a metaclass: it

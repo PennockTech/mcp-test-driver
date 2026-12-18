@@ -101,6 +101,7 @@ def _collect(repl: Repl, expected: list[Any]) -> None:
             break
         if classify(msg) == Kind.RESPONSE and isinstance(msg, dict):
             rid = msg.get("id")
+            repl.last_response = msg
             print(bold(f"response id={sanitize(str(rid))}:"))
             print(safe_json(msg))
             if rid in pending:

@@ -14,6 +14,7 @@ from ..helptext import annotation_tags, show_tool_help
 from ..messages import as_obj
 from ..results import content_data
 from ..parse import parse_args
+from ..protocol import completion_params
 from ..render import human_size, render_result
 from ..sanitize import sanitize, sanitize_any
 from . import Arg, Args, Command, CommandError, Flag, Param, display_tool_name
@@ -150,7 +151,7 @@ class Subscribe(Command, name="/subscribe", alias="/sub", group="Resources", sum
     params = (Param("uri", complete=Arg.RESOURCE),)
 
     def run(self, repl: Repl, a: Args) -> None:
-        repl.session.subscribe_resource(a.text("uri"))
+        repl.call("resources/subscribe", {"uri": a.text("uri")})
         print(dim(f"Subscribed to {sanitize(a.text('uri'))}."))
 
 
@@ -159,7 +160,7 @@ class Unsubscribe(Command, name="/unsubscribe", alias="/unsub", group="Resources
     params = (Param("uri", complete=Arg.RESOURCE),)
 
     def run(self, repl: Repl, a: Args) -> None:
-        repl.session.unsubscribe_resource(a.text("uri"))
+        repl.call("resources/unsubscribe", {"uri": a.text("uri")})
         print(dim(f"Unsubscribed from {sanitize(a.text('uri'))}."))
 
 
@@ -259,7 +260,7 @@ def _complete(repl: Repl, ref: dict[str, str], a: Args) -> None:
     arg_name, _, partial = a.text("argspec").partition("=")
     text = a.opt_text("context")
     ctx = _string_args(parse_args(text)) if text else None
-    result = repl.session.complete(ref, arg_name, partial, ctx)
+    result = repl.call("completion/complete", completion_params(ref, arg_name, partial, ctx))
     completion = result.get("completion")
     if not isinstance(completion, dict):
         render_result(result)
@@ -287,7 +288,7 @@ def _complete(repl: Repl, ref: dict[str, str], a: Args) -> None:
 
 class Ping(Command, name="/ping", group="Server", summary="Ping the server"):
     def run(self, repl: Repl, a: Args) -> None:
-        repl.session.ping()
+        repl.call("ping")
         print(dim("Pong."))
 
 
@@ -314,7 +315,7 @@ class LogLevel(Command, name="/loglevel", alias="/ll", group="Server", summary="
             repl.session.log_level = None if level == "off" else level
             print(dim(f"Per-request log level: {repl.session.log_level or 'off'}."))
             return
-        repl.session.set_log_level(level)
+        repl.call("logging/setLevel", {"level": level})
         print(dim(f"Log level set to {sanitize(level)}."))
 
 
