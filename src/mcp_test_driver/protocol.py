@@ -535,7 +535,7 @@ class McpSession:
         """Send arbitrary JSON as-is (for negative testing)."""
         self.transport.send(payload)
 
-    def _paginated_list(self, method: str, result_key: str) -> list[JsonObject]:
+    def paginated_list(self, method: str, result_key: str) -> list[JsonObject]:
         """Fetch a paginated list, following nextCursor across pages."""
         items: list[JsonObject] = []
         cursor: str | None = None
@@ -693,22 +693,22 @@ class McpSession:
     # ── typed MCP methods ──────────────────────────────────────────────
 
     def list_tools(self) -> list[JsonObject]:
-        return self._paginated_list("tools/list", "tools")
+        return self.paginated_list("tools/list", "tools")
 
     def call_tool(self, name: str, arguments: JsonObject, **kw: Any) -> JsonObject:
         return self.send_request("tools/call", {"name": name, "arguments": arguments}, **kw)
 
     def list_resources(self) -> list[JsonObject]:
-        return self._paginated_list("resources/list", "resources")
+        return self.paginated_list("resources/list", "resources")
 
     def list_resource_templates(self) -> list[JsonObject]:
-        return self._paginated_list("resources/templates/list", "resourceTemplates")
+        return self.paginated_list("resources/templates/list", "resourceTemplates")
 
     def read_resource(self, uri: str) -> JsonObject:
         return self.send_request("resources/read", {"uri": uri})
 
     def list_prompts(self) -> list[JsonObject]:
-        return self._paginated_list("prompts/list", "prompts")
+        return self.paginated_list("prompts/list", "prompts")
 
     def get_prompt(self, name: str, arguments: dict[str, str] | None = None) -> JsonObject:
         params: JsonObject = {"name": name}

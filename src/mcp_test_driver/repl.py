@@ -106,7 +106,7 @@ class SessionCache:
     def fetch(self, session: McpSession, kind: str, *, quiet: bool = False) -> list[dict[str, Any]]:
         method, key, cap = LISTS[kind]
         try:
-            items = session._paginated_list(method, key)
+            items = session.paginated_list(method, key)
         except (McpError, TransportError, ConnectionError) as e:
             if not quiet:
                 self.notes.append(red(f"{method} failed: {e}"))
