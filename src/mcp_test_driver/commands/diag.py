@@ -4,11 +4,18 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim, green, red, yellow
+from ..provenance import Provenance, save_new_file
+from ..render import human_size
+from ..results import MANIFEST, Block, blocks_of, manifest, zip_of
 from ..sanitize import safe_json, sanitize
+from ..skillfiles import open_tree
 from . import command
+from .saving import save_args, save_to_file
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -50,12 +57,104 @@ def cmd_findings(repl: Repl, rest: str) -> None:
     repl.session.findings.take_unshown()
 
 
-@command("/last", group="Diagnostics", summary="Show the last response as raw JSON")
-def cmd_last(repl: Repl, rest: str) -> None:
+@command(
+    "/result",
+    hidden_alias=("/last",),
+    group="Diagnostics",
+    summary="Show the last response as raw JSON, list its parts, or save them",
+    usage="/result                 the last response as raw JSON\n"
+          "/result list            its content blocks, numbered, with the file name each gets\n"
+          "/result save [-f] <n> <file>     write block n: text as UTF-8, data decoded\n"
+          "/result save all:dir <dir>       write every block, and manifest.json, into a new directory\n"
+          "/result save [-f] all:zip <file> the same, as a zip file\n"
+          "                         -f replaces an existing file, never writing through a symlink",
+    words=("list", "save"),
+)
+def cmd_result(repl: Repl, rest: str) -> None:
+    words = rest.split()
     if repl.last_response is None:
         print(dim("No response yet."))
         return
-    print(safe_json(repl.last_response))
+    if not words:
+        print(safe_json(repl.last_response))
+        return
+    blocks = blocks_of(repl.last_response.get("result"))
+    if words == ["list"]:
+        _list_blocks(blocks)
+        return
+    force, args = save_args(words[1:])
+    if words[0] != "save" or len(args) != 2:
+        print(red("Usage: /result [list] | /result save [-f] <n|all:dir|all:zip> <path>"))
+        return
+    if not blocks:
+        print(red("The last response has no content to save."))
+        return
+    what, path = args[0], Path(args[1])
+    if what == "all:dir":
+        if force:
+            print(red("all:dir writes a new directory; -f does not apply."))
+            return
+        _save_dir(repl, blocks, path)
+    elif what == "all:zip":
+        _save_zip(repl, blocks, path, force=force)
+    elif what.isdigit() and 1 <= int(what) <= len(blocks):
+        b = blocks[int(what) - 1]
+        if b.data is None:
+            print(red(f"Block {b.number} has nothing to save: {b.note}."))
+        elif save_to_file(path, b.data, _prov(repl), force=force):
+            print(dim(f"Wrote block {b.number} ({len(b.data)} bytes) to {path}.  It is server-supplied content."))
+    else:
+        print(red(f"No block {sanitize(what)!r}: the last response has blocks 1 to {len(blocks)} (/result list)."))
+
+
+def _prov(repl: Repl) -> Provenance:
+    return Provenance(referrer_url=getattr(repl.session.transport, "url", None))
+
+
+def _list_blocks(blocks: list[Block]) -> None:
+    if not blocks:
+        print(dim("The last response has no content blocks."))
+        return
+    for b in blocks:
+        line = f"  {b.number:3d}  {bold(sanitize(b.kind))}"
+        if b.mime:
+            line += f"  {dim('[' + sanitize(b.mime) + ']')}"
+        line += f"  {human_size(len(b.data))}" if b.data is not None else f"  {yellow(b.note)}"
+        if b.uri:
+            line += f"  {sanitize(b.uri)}"
+        if b.file:
+            line += dim(f"  → {sanitize(b.file)}")
+        print(line)
+
+
+def _save_dir(repl: Repl, blocks: list[Block], path: Path) -> None:
+    try:
+        fd = open_tree(path, force=False)
+    except FileExistsError:
+        print(red(f"{path} already exists; all:dir writes a new directory."))
+        return
+    except OSError as e:
+        print(red(f"Cannot make {path}: {sanitize(e.strerror or str(e))}"))
+        return
+    prov = _prov(repl)
+    try:
+        files = [(b.file, b.data) for b in blocks if b.data is not None] + [(MANIFEST, manifest(blocks))]
+        for name, data in files:
+            save_new_file(path / name, data, prov, dir_fd=fd, name=name)
+    except OSError as e:
+        print(red(f"Cannot write into {path}: {sanitize(e.strerror or str(e))}"))
+        return
+    finally:
+        os.close(fd)
+    print(dim(f"Wrote {len(files) - 1} blocks and {MANIFEST} into {path}.  They are server-supplied content."))
+
+
+def _save_zip(repl: Repl, blocks: list[Block], path: Path, *, force: bool) -> None:
+    data = zip_of(blocks)
+    if save_to_file(path, data, _prov(repl), force=force):
+        n = sum(b.data is not None for b in blocks)
+        print(dim(f"Wrote {n} blocks and {MANIFEST} ({len(data)} bytes zipped) to {path}.  "
+                  "They are server-supplied content."))
 
 
 _OUTCOME_COLOURS = {"pass": green, "supported": green, "fail": red, "error": red, "warn": yellow}

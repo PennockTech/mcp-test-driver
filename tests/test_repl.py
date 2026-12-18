@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -207,6 +208,54 @@ class TestCommands:
         r.handle_line(f"/resource save file:///one {tmp_path / 'd'}")
         assert (tmp_path / "d").read_text() == "1"
 
+    def test_result_list_and_save(self, make_repl: ReplFactory, tmp_path: Path,
+                                  capsys: pytest.CaptureFixture[str]) -> None:
+        png = b"\x89PNG\r\n\x1a\n"
+        reply = {"content": [
+            {"type": "text", "text": "hi"},
+            {"type": "image", "mimeType": "image/png", "data": base64.b64encode(png).decode()},
+            {"type": "resource", "resource": {"uri": "ui://app/page.html", "text": "<link href=style.css>"}},
+            {"type": "resource", "resource": {"uri": "ui://app/style.css", "text": "p{}"}},
+            {"type": "resource_link", "uri": "file:///elsewhere"},
+        ]}
+        r = make_repl({"tool_scripts": {"echo": [{"reply": reply}]}})
+        r.handle_line("/result list")
+        assert "No response yet" in capsys.readouterr().out
+        r.handle_line("echo")
+        capsys.readouterr()
+        r.handle_line("/result")
+        assert '"ui://app/style.css"' in capsys.readouterr().out
+        r.handle_line("/result list")
+        out = capsys.readouterr().out
+        assert "→ 02-image.png" in out and "→ page.html" in out and "file:///elsewhere" in out
+        r.handle_line(f"/result save 2 {tmp_path / 'i.png'}")
+        assert (tmp_path / "i.png").read_bytes() == png
+        r.handle_line(f"/result save 5 {tmp_path / 'link'}")
+        assert "nothing to save" in capsys.readouterr().out and not (tmp_path / "link").exists()
+        r.handle_line(f"/result save 9 {tmp_path / 'nine'}")
+        assert "blocks 1 to 5" in capsys.readouterr().out
+        r.handle_line(f"/result save all:dir {tmp_path / 'd'}")
+        assert sorted(p.name for p in (tmp_path / "d").iterdir()) == [
+            "01-text.txt", "02-image.png", "manifest.json", "page.html", "style.css"]
+        assert (tmp_path / "d" / "style.css").read_text() == "p{}"
+        r.handle_line(f"/result save all:dir {tmp_path / 'd'}")
+        assert "already exists" in capsys.readouterr().out
+        r.handle_line(f"/result save -f all:dir {tmp_path / 'e'}")
+        assert "-f does not apply" in capsys.readouterr().out and not (tmp_path / "e").exists()
+        (tmp_path / "f").symlink_to(tmp_path / "d")
+        r.handle_line(f"/result save all:dir {tmp_path / 'f'}")
+        assert "already exists" in capsys.readouterr().out
+        r.handle_line(f"/result save all:zip {tmp_path / 'r.zip'}")
+        with zipfile.ZipFile(tmp_path / "r.zip") as z:
+            assert z.read("02-image.png") == png and "manifest.json" in z.namelist()
+        r.handle_line(f"/result save all:zip {tmp_path / 'r.zip'}")
+        assert "already exists" in capsys.readouterr().out
+        r.handle_line(f"/result save -f all:zip {tmp_path / 'r.zip'}")
+        assert "Wrote 4 blocks" in capsys.readouterr().out
+        r.handle_line("/help")
+        out = capsys.readouterr().out
+        assert "/result" in out and "/last" not in out
+
     def test_send_and_notify(self, make_repl: ReplFactory, log_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()
         r.handle_line('/send tools/call {"name": "echo", "arguments": {"x": 1}}')
@@ -260,7 +309,7 @@ class TestCommands:
         assert "Connection" in out and "Server capabilities" in out and "SEP-986" in out
         r.handle_line("/findings")
         assert "SEP-986" in capsys.readouterr().out
-        r.handle_line("/last")
+        r.handle_line("/last")  # the hidden alias of /result
 
     def test_client_capability_commands(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()
