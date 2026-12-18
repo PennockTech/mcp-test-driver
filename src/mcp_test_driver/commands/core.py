@@ -56,7 +56,7 @@ def _reconnect(repl: Repl) -> None:
 class ReconnectResolve(Command, parent=Reconnect, name="resolve",
                        summary="look hostnames up in DNS again first (they are pinned per session)"):
     def run(self, repl: Repl, a: Args) -> None:
-        net = getattr(repl.session.transport, "net", None) or repl.net
+        net = repl.session.transport.net or repl.net
         if net is not None:
             net.pins.forget()
         print(dim("Forgot pinned DNS answers; hostnames are resolved again on the next connection."))

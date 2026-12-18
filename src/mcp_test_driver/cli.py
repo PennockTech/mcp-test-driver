@@ -570,7 +570,7 @@ def attach_oauth(session: McpSession, args: argparse.Namespace) -> None:
     from .oauth import OAuthClient, OAuthOptions
 
     transport = session.transport
-    url = getattr(transport, "url", None)
+    url = transport.url
     if url is None or not hasattr(transport, "auth"):
         raise ValueError("OAuth applies to HTTP servers only")
     secret = None
@@ -639,16 +639,16 @@ def report_auth(session: McpSession, err: AuthRequiredError) -> None:
     from .fetch import JsonFetcher
     from .diagnostics import print_findings
 
-    url = getattr(session.transport, "url", None)
+    url = session.transport.url
     if not url:
         return
     print("The server requires authorization.  Discovery:", file=sys.stderr)
     disc = discover(url, err.www_authenticate or None, session.findings,
-                    JsonFetcher(net=getattr(session.transport, "net", None)),
+                    JsonFetcher(net=session.transport.net),
                     protocol_version=session.state.version)
     for line in describe(disc):
         print(f"  {line}", file=sys.stderr)
     print_findings(session.findings.take_unshown())
-    if getattr(session.transport, "auth", None) is None:
+    if session.transport.auth is None:
         print("Use --oauth to log in, or --bearer-env VAR to supply a token.", file=sys.stderr)
     print("Its public Server Card can be checked without logging in: --server-card.", file=sys.stderr)

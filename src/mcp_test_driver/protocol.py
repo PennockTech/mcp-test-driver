@@ -31,7 +31,9 @@ from .negotiate import ConnectOptions
 from .sanitize import safe_json, sanitize
 from .transport import (
     HttpStatusError,
+    HttpTransport,
     ReceiveTimeout,
+    StdioTransport,
     Transport,
     TransportError,
 )
@@ -371,9 +373,8 @@ class McpSession:
         """Handle anything that arrived while idle (between prompts)."""
         for msg in self.transport.poll():
             self.handle_incoming(msg)
-        flush = getattr(self.transport, "flush_stderr", None)
-        if flush is not None:
-            flush()
+        if isinstance(self.transport, StdioTransport):
+            self.transport.flush_stderr()
 
     def handle_incoming(self, msg: JsonValue) -> None:
         kind = classify(msg)
@@ -499,9 +500,8 @@ class McpSession:
 
     def cancel(self, req_id: Any, reason: str) -> None:
         self._abandoned.add(req_id)
-        abandon = getattr(self.transport, "abandon_streams", None)
-        if abandon is not None:
-            abandon()
+        if isinstance(self.transport, HttpTransport):
+            self.transport.abandon_streams()
         try:
             self.notify("notifications/cancelled", {"requestId": req_id, "reason": reason})
         except TransportError as e:

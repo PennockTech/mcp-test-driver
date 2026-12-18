@@ -182,7 +182,7 @@ def refs_in(where: str, icons: Any, referrer: str | None, spec_ref: str = SPEC_R
 
 def collect(session: McpSession, lists: dict[str, list[dict[str, Any]]]) -> list[IconRef]:
     """Every icon the connected server declares, in /icon order."""
-    referrer = getattr(session.transport, "url", None)
+    referrer = session.transport.url
     out = refs_in("serverInfo", session.server_info.get("icons"), referrer)
     for kind, key in (("tool", "name"), ("resource", "uri"), ("resource template", "uriTemplate"),
                       ("prompt", "name")):

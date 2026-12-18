@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 def _http_url(repl: Repl) -> str:
-    url = getattr(repl.session.transport, "url", None)
+    url = repl.session.transport.url
     if not url:
         raise CommandError("This is an HTTP feature; the current transport is stdio.")
     return url
@@ -43,7 +43,7 @@ def _oauth_client(repl: Repl, create: bool) -> Any:
     from ..oauth import OAuthClient, OAuthOptions
 
     transport = repl.session.transport
-    auth = getattr(transport, "auth", None)
+    auth = transport.auth
     if auth is None and create:
         url = _http_url(repl)
         auth = OAuthClient(url, OAuthOptions(), repl.session.findings,
@@ -136,7 +136,7 @@ def _server_card(repl: Repl, url: str) -> None:
     live = None
     state, transport = repl.session.state, repl.session.transport
     # The live server is compared only when the card is about the endpoint we are connected to.
-    if state.initialized and getattr(transport, "url", None) == url:
+    if state.initialized and transport.url == url:
         kind = "sse" if isinstance(transport, HttpSseTransport) else "streamable-http"
         live = Live(state.server_info, state.version, list(state.supported), kind)
     rep = report(repl.session.findings, repl.fetcher(), url, live)

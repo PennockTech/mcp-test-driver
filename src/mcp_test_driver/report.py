@@ -64,8 +64,8 @@ def print_report(
 
     print(bold("Connection"))
     print(f"  transport  {sanitize(session.transport.describe())}")
-    net = getattr(session.transport, "net", None)
-    url = getattr(session.transport, "url", None)
+    net = session.transport.net
+    url = session.transport.url
     if net is not None and url:
         for line in net.describe(url):
             print(f"  network    {sanitize(line)}")

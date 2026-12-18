@@ -110,7 +110,7 @@ def facilities(session: McpSession, lists: dict[str, list[dict[str, Any]]],
         found += icons.refs_in("server card", server_card.card.get("icons"), server_card.referrer)
     out.append(Facility("icons", "yes" if found else "no", _count(len(found), "icon") if found else "", "/icon"))
 
-    if getattr(session.transport, "url", None):
+    if session.transport.url:
         if server_card is None:
             out.append(Facility("server card", "?", "not checked", "/server-card"))
         elif server_card.card is not None:

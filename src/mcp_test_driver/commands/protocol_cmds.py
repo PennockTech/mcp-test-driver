@@ -16,7 +16,7 @@ from ..messages import Kind, classify
 from ..parse import parse_args
 from ..sanitize import safe_json, sanitize
 from ..transport import NoPendingMessages, ReceiveTimeout, check_header, redact_headers
-from . import Arg, Args, Command, CommandError, Param, UsageError
+from . import Arg, Args, Command, Param, UsageError
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -74,11 +74,8 @@ class Raw(Command, name="/raw", group="Protocol",
         except json.JSONDecodeError:
             payload = None
         if payload is None:
-            send_bytes = getattr(session.transport, "send_bytes", None)
-            if send_bytes is None:
-                raise CommandError("This transport cannot send non-JSON payloads.")
             print(dim("(not valid JSON; sending raw octets)"))
-            send_bytes(text.encode())
+            session.transport.send_bytes(text.encode())
             expected: list[Any] = []
         else:
             session.reserve_ids(_ids(payload))

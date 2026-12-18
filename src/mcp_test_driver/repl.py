@@ -146,7 +146,7 @@ class Repl:
     def __init__(self, session: McpSession, *, cache: SessionCache | None = None, net: NetConfig | None = None) -> None:
         self.session = session
         # Settings for fetches the REPL makes itself (metadata, server cards, icons).
-        self.net: NetConfig | None = net if net is not None else getattr(session.transport, "net", None)
+        self.net: NetConfig | None = net if net is not None else session.transport.net
         self._fetcher: JsonFetcher | None = None
         # The last /server-card report, so /icon can list the card's icons.
         self.server_card: CardReport | None = None

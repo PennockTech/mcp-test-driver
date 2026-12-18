@@ -13,7 +13,7 @@ from ..diagnostics import Level
 from ..messages import Kind, as_obj, classify
 from ..protocol import META_SUBSCRIPTION_ID
 from ..sanitize import safe_json, sanitize
-from ..transport import HttpStatusError, NoPendingMessages, ReceiveTimeout, TransportError
+from ..transport import HttpStatusError, HttpTransport, NoPendingMessages, ReceiveTimeout, TransportError
 from . import Args, Command, CommandError, Param
 
 if TYPE_CHECKING:
@@ -67,23 +67,21 @@ def _listen(repl: Repl, secs: float, flt: dict[str, Any]) -> None:
         return
     transport = session.transport
     opened = False
-    if transport.kind == "http" and not getattr(transport, "listening", False):
-        open_stream = getattr(transport, "open_listen_stream", None)
-        if open_stream is not None:
-            try:
-                open_stream()
-                opened = True
-            except HttpStatusError as e:
-                if e.status == 405:
-                    print(dim("Server does not offer a GET listening stream (405); waiting on open streams only."))
-                else:
-                    raise
+    if transport.kind == "http" and isinstance(transport, HttpTransport) and not transport.listening:
+        try:
+            transport.open_listen_stream()
+            opened = True
+        except HttpStatusError as e:
+            if e.status == 405:
+                print(dim("Server does not offer a GET listening stream (405); waiting on open streams only."))
+            else:
+                raise
     print(dim(f"Listening for {secs:g}s (Ctrl-C to stop)..."))
     try:
         _drain_for(repl, secs)
     finally:
-        if opened:
-            getattr(transport, "close_listen_stream")()
+        if opened and isinstance(transport, HttpTransport):
+            transport.close_listen_stream()
 
 
 def _drain_for(repl: Repl, secs: float, stop_id: Any = None) -> bool:
@@ -140,10 +138,8 @@ def _listen_stateless(repl: Repl, secs: float, flt: dict[str, Any]) -> None:
             print(yellow("The server closed the subscription."))
             return
         session.notify("notifications/cancelled", {"requestId": sub_id, "reason": "listen period over"})
-        if session.transport.kind == "http":
-            abandon = getattr(session.transport, "abandon_streams", None)
-            if abandon is not None:
-                abandon()
+        if isinstance(session.transport, HttpTransport) and session.transport.kind == "http":
+            session.transport.abandon_streams()
         elif not _drain_for(repl, 2.0, stop_id=sub_id):
             print(dim("(no closing response to the subscription)"))
         if not acked:

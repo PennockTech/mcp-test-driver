@@ -48,7 +48,7 @@ def quiet_trace() -> AbstractContextManager[None]:
 
 def server_provenance(repl: Repl, mime_type: str | None = None) -> Provenance:
     """Provenance for content read over this session: the endpoint is the referrer (none on stdio)."""
-    return Provenance(referrer_url=getattr(repl.session.transport, "url", None), mime_type=mime_type)
+    return Provenance(referrer_url=repl.session.transport.url, mime_type=mime_type)
 
 
 @dataclass

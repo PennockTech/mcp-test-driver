@@ -13,7 +13,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Mapping
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from ..color import bold_err, dim, eprint, red
 from ..messages import Payload, expand
@@ -21,6 +21,7 @@ from ..sanitize import sanitize
 from .base import (
     DEFAULT_TIMEOUT,
     MAX_LINE_BYTES,
+    AuthProvider,
     ConnectionClosed,
     ReceiveTimeout,
     TransportError,
@@ -30,6 +31,9 @@ from .base import (
     trace_recv,
     trace_send,
 )
+
+if TYPE_CHECKING:
+    from ..net import NetConfig
 
 # While blocked waiting for stdout we wake this often to show stderr lines,
 # so they appear promptly but are printed by the main thread only.
@@ -58,6 +62,10 @@ class StdioTransport:
     """
 
     kind: TransportKind = "stdio"
+    # HTTP-only parts of the Transport protocol.
+    url: str | None = None
+    net: NetConfig | None = None
+    auth: AuthProvider | None = None
 
     def __init__(self, command: list[str], *, timeout: float = DEFAULT_TIMEOUT) -> None:
         self._command = command
