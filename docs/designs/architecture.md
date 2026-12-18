@@ -9,7 +9,7 @@ module.  This file is the map and the parts that span modules.
 src/mcp_test_driver/
   cli.py         argparse entry point; non-interactive modes (--check, --exec, ...)
   repl.py        the interactive loop, SessionCache (lists), task following
-  commands/      builtin /commands: registry in __init__, one module per area
+  commands/      builtin /commands: base.py (Command, grammar, registry), one module per area
   completion.py  readline tab-completion, help keybindings, ReadlineModule Protocol
   helptext.py    /help, per-command and per-tool help
   protocol.py    McpSession: receive loop, per-revision framing, MRTR, dispatch
@@ -79,13 +79,22 @@ prompt ([decision 0005](../decisions/0005-main-thread-prints.md)).
 
 ## Commands
 
-`commands/__init__.py` holds one registry.  `@command(...)` registers a
-handler with its name, alias, summary, usage, help group and the kind of
-its first argument (`Arg`); dispatch, `/help` and tab-completion all read
-that table.  A line that does not start with `/` is a tool call.  Tool
-names are displayed through `display_tool_name()`, which strips the `/`
-prefix, so a server cannot shadow a builtin; the server's real name is
-kept for the call.
+Every builtin command and subcommand is a class in `commands/`
+([decision 0021](../decisions/0021-shared-command-behaviour.md)).  The
+class keywords name it and place it (`name`, `parent`, `group`,
+`summary`, `alias`, `hidden_alias`); the body declares its `Param`s and
+`Flag`s and implements `run()`.  `commands/base.py` checks the
+declaration when the class is created, registers it, and derives from it
+the dispatch, the parsing of its words, its usage text, `/help` and Tab
+completion.  A handler raises `UsageError` or `CommandError` instead of
+printing; the REPL prints them and counts the failure, so `--exec` exits
+1.  Shared behaviour lives in base classes with a final `run()`:
+`OnOffCommand` (settings), `SaveCommand` (`commands/saving.py`: writing
+server content to files) and `ViewCommand`/`ListCommand` (gather
+JSON-shaped data in `provide()`, print it in `render()`).  A line that does not start with `/` is a tool call.  Tool names are
+displayed through `display_tool_name()`, which strips the `/` prefix, so
+a server cannot shadow a builtin; the server's real name is kept for the
+call.
 
 ## Readline
 

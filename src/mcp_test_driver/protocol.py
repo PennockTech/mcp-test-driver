@@ -31,7 +31,9 @@ from .negotiate import ConnectOptions
 from .sanitize import safe_json, sanitize
 from .transport import (
     HttpStatusError,
+    HttpTransport,
     ReceiveTimeout,
+    StdioTransport,
     Transport,
     TransportError,
 )
@@ -109,6 +111,15 @@ class ServerState:
 
 
 NotificationListener = Callable[[JsonObject], None]
+
+
+def completion_params(ref: JsonObject, argument_name: str, argument_value: str,
+                      context: dict[str, str] | None = None) -> JsonObject:
+    """The params of completion/complete."""
+    params: JsonObject = {"ref": ref, "argument": {"name": argument_name, "value": argument_value}}
+    if context:
+        params["context"] = {"arguments": context}
+    return params
 
 
 class McpSession:
@@ -362,9 +373,8 @@ class McpSession:
         """Handle anything that arrived while idle (between prompts)."""
         for msg in self.transport.poll():
             self.handle_incoming(msg)
-        flush = getattr(self.transport, "flush_stderr", None)
-        if flush is not None:
-            flush()
+        if isinstance(self.transport, StdioTransport):
+            self.transport.flush_stderr()
 
     def handle_incoming(self, msg: JsonValue) -> None:
         kind = classify(msg)
@@ -490,9 +500,8 @@ class McpSession:
 
     def cancel(self, req_id: Any, reason: str) -> None:
         self._abandoned.add(req_id)
-        abandon = getattr(self.transport, "abandon_streams", None)
-        if abandon is not None:
-            abandon()
+        if isinstance(self.transport, HttpTransport):
+            self.transport.abandon_streams()
         try:
             self.notify("notifications/cancelled", {"requestId": req_id, "reason": reason})
         except TransportError as e:
@@ -503,7 +512,10 @@ class McpSession:
 
     def call(self, method: str, params: JsonObject | None = None, **kw: Any) -> JsonObject:
         """Send a request; return its result, or raise McpError."""
-        resp = self.send_request(method, params, **kw)
+        return self.result_of(method, self.send_request(method, params, **kw))
+
+    def result_of(self, method: str, resp: JsonObject) -> JsonObject:
+        """A response's result, or raise McpError; a result that is not an object is a finding."""
         err = error_from(resp)
         if err is not None:
             raise err
@@ -523,7 +535,7 @@ class McpSession:
         """Send arbitrary JSON as-is (for negative testing)."""
         self.transport.send(payload)
 
-    def _paginated_list(self, method: str, result_key: str) -> list[JsonObject]:
+    def paginated_list(self, method: str, result_key: str) -> list[JsonObject]:
         """Fetch a paginated list, following nextCursor across pages."""
         items: list[JsonObject] = []
         cursor: str | None = None
@@ -681,28 +693,22 @@ class McpSession:
     # ── typed MCP methods ──────────────────────────────────────────────
 
     def list_tools(self) -> list[JsonObject]:
-        return self._paginated_list("tools/list", "tools")
+        return self.paginated_list("tools/list", "tools")
 
     def call_tool(self, name: str, arguments: JsonObject, **kw: Any) -> JsonObject:
         return self.send_request("tools/call", {"name": name, "arguments": arguments}, **kw)
 
     def list_resources(self) -> list[JsonObject]:
-        return self._paginated_list("resources/list", "resources")
+        return self.paginated_list("resources/list", "resources")
 
     def list_resource_templates(self) -> list[JsonObject]:
-        return self._paginated_list("resources/templates/list", "resourceTemplates")
+        return self.paginated_list("resources/templates/list", "resourceTemplates")
 
     def read_resource(self, uri: str) -> JsonObject:
         return self.send_request("resources/read", {"uri": uri})
 
-    def subscribe_resource(self, uri: str) -> None:
-        self.call("resources/subscribe", {"uri": uri})
-
-    def unsubscribe_resource(self, uri: str) -> None:
-        self.call("resources/unsubscribe", {"uri": uri})
-
     def list_prompts(self) -> list[JsonObject]:
-        return self._paginated_list("prompts/list", "prompts")
+        return self.paginated_list("prompts/list", "prompts")
 
     def get_prompt(self, name: str, arguments: dict[str, str] | None = None) -> JsonObject:
         params: JsonObject = {"name": name}
@@ -712,9 +718,6 @@ class McpSession:
 
     def ping(self) -> JsonObject:
         return self.call("ping")
-
-    def set_log_level(self, level: str) -> JsonObject:
-        return self.call("logging/setLevel", {"level": level})
 
     def complete(
         self,
@@ -728,13 +731,7 @@ class McpSession:
         ref is {"type": "ref/prompt", "name": ...} or
         {"type": "ref/resource", "uri": ...}.
         """
-        params: JsonObject = {
-            "ref": ref,
-            "argument": {"name": argument_name, "value": argument_value},
-        }
-        if context:
-            params["context"] = {"arguments": context}
-        return self.call("completion/complete", params)
+        return self.call("completion/complete", completion_params(ref, argument_name, argument_value, context))
 
     # ── client capabilities ────────────────────────────────────────────
 

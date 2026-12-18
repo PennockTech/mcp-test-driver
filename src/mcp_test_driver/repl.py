@@ -53,6 +53,14 @@ class SessionCache:
     lists: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     stale: set[str] = field(default_factory=set)
     completion: CompletionState = field(default_factory=CompletionState)
+    # What fetching had to say (asked without the capability, a list that failed), kept
+    # rather than printed so code that gathers data never prints; see flush_notes().
+    notes: list[str] = field(default_factory=list)
+
+    def flush_notes(self) -> None:
+        for note in self.notes:
+            print(note)
+        self.notes.clear()
 
     @property
     def tools(self) -> list[dict[str, Any]]:
@@ -93,14 +101,15 @@ class SessionCache:
                 self.fetch(session, kind, quiet=kind == "tools" and cap not in caps)
         self.stale.clear()
         self.rebuild_completion()
+        self.flush_notes()
 
     def fetch(self, session: McpSession, kind: str, *, quiet: bool = False) -> list[dict[str, Any]]:
         method, key, cap = LISTS[kind]
         try:
-            items = session._paginated_list(method, key)
+            items = session.paginated_list(method, key)
         except (McpError, TransportError, ConnectionError) as e:
             if not quiet:
-                print(red(f"{method} failed: {e}"))
+                self.notes.append(red(f"{method} failed: {e}"))
             items = []
         else:
             if cap not in session.server_capabilities and items:
@@ -120,10 +129,15 @@ class SessionCache:
             return self.lists[kind]
         cap = LISTS[kind][2]
         if kind not in self.lists and cap not in session.server_capabilities:
-            print(dim(f"Server does not advertise {cap!r}; asking anyway."))
+            self.notes.append(dim(f"Server does not advertise {cap!r}; asking anyway."))
         items = self.fetch(session, kind)
         self.rebuild_completion()
         return items
+
+
+def usage_text(cmd: type[commands.Command] | None) -> str:
+    lines = cmd.usage.splitlines() if cmd is not None else []
+    return "\n".join(["Usage: " + (lines[0] if lines else "")] + ["       " + line for line in lines[1:]])
 
 
 class Repl:
@@ -132,7 +146,7 @@ class Repl:
     def __init__(self, session: McpSession, *, cache: SessionCache | None = None, net: NetConfig | None = None) -> None:
         self.session = session
         # Settings for fetches the REPL makes itself (metadata, server cards, icons).
-        self.net: NetConfig | None = net if net is not None else getattr(session.transport, "net", None)
+        self.net: NetConfig | None = net if net is not None else session.transport.net
         self._fetcher: JsonFetcher | None = None
         # The last /server-card report, so /icon can list the card's icons.
         self.server_card: CardReport | None = None
@@ -197,14 +211,21 @@ class Repl:
             self.session.pump()
         except TransportError as e:
             print(red(f"Transport error: {e}"))
+        self.cache.flush_notes()
         if self.cache.stale:
             for kind in sorted(self.cache.stale):
                 if kind in self.cache.lists:
                     self.cache.fetch(self.session, kind)
+            self.cache.flush_notes()
             self.cache.stale.clear()
             self.cache.rebuild_completion()
             setup_readline(self.cache.completion)
             print(dim("(lists refreshed after list_changed)"))
+        self.flush_findings()
+
+    def flush_findings(self) -> None:
+        """Print the findings not yet shown.  This happens before every prompt; a command calls
+        it only when findings must come before something it prints last."""
         print_findings(self.session.findings.take_unshown())
 
     def handle_line(self, line: str) -> bool:
@@ -218,11 +239,17 @@ class Repl:
         try:
             if word.startswith(commands.BUILTIN_PREFIX):
                 if cmd is None:
-                    print(red(f"Unknown command: {sanitize(word)}"))
-                    print(dim('Type "/help" for usage.'))
-                    return True
-                return cmd.func(self, rest) is not False
+                    raise commands.CommandError(f"Unknown command: {sanitize(word)}\n" + dim('Type "/help" for usage.'))
+                return cmd.dispatch(self, rest) is not False
             self.invoke_tool(word, rest)
+        except commands.UsageError as e:
+            self.failures += 1
+            if str(e):
+                print(red(str(e)))
+            print(red(usage_text(e.command or cmd)))
+        except commands.CommandError as e:
+            self.failures += 1
+            print(red(str(e)))
         except RequestCancelled:
             self.failures += 1
         except SessionExpiredError as e:
@@ -250,7 +277,15 @@ class Repl:
             print(red(f"Unexpected error: {type(e).__name__}: {sanitize(str(e))}"))
         return True
 
+    def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Send a request whose reply the command shows, and return its result (or raise
+        McpError).  The reply becomes the last response, for /result."""
+        resp = self.session.send_request(method, params)
+        self.last_response = resp
+        return self.session.result_of(method, resp)
+
     def show(self, resp: dict[str, Any]) -> None:
+        """Show a reply in full; it becomes the last response, for /result."""
         self.last_response = resp
         if "error" in resp:
             self.failures += 1
@@ -274,13 +309,11 @@ class Repl:
     def invoke_tool(self, name: str, rest: str) -> None:
         state = self.cache.completion
         if name not in state.tool_names:
-            print(red(f"Unknown tool '{sanitize(name)}'."), dim("(type '/list' to see tools)"))
-            return
+            raise commands.CommandError(f"Unknown tool '{sanitize(name)}'. " + dim("(type '/list' to see tools)"))
         try:
             arguments = parse_args(rest)
         except (json.JSONDecodeError, ValueError) as exc:
-            print(red(f"Could not parse arguments: {exc}"))
-            return
+            raise commands.CommandError(f"Could not parse arguments: {exc}") from exc
         headers = None
         if self.session.transport.kind == "http" and self.session.spec.has(Feature.METHOD_HEADERS):
             headers = param_headers(state.tool_schemas.get(name, {}), arguments) or None

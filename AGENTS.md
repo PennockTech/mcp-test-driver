@@ -42,6 +42,10 @@ The reasons are in the numbered decisions under `docs/decisions/`.
    `git checkout -- uv.lock`. (0014)
 8. **Never change the version or create a tag**, and never skip hooks or
    signing. (0013)
+9. **A builtin command declares its words.**  It is a `Command`
+   subclass; it never parses its words, writes its usage or prints a
+   usage error itself, and shared behaviour goes in a base class.  The
+   add-command skill says how. (0021)
 
 ## Conventions
 
@@ -52,6 +56,9 @@ The reasons are in the numbered decisions under `docs/decisions/`.
 - Types: `X | Y`, PEP 695 generics, a `Protocol` plus `cast()` for
   stub-less modules.  No `Any` where a concrete type fits, no bare
   `object` returns.
+- Output says "octets" for sizes (or "characters" for text), never
+  "bytes": UTF-8 takes a varying number of octets per character.
+  `render.human_size` formats a size.
 - Comments say why, not what.  Leave untouched code's docstrings and
   annotations alone.
 - New behaviour gets a test in `tests/test_<module>.py`; see

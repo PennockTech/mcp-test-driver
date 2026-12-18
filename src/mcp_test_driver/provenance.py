@@ -6,7 +6,11 @@
 the file is created with O_EXCL and O_NOFOLLOW, and removed again if
 writing fails.  `replace_file`, for an explicit overwrite, writes a new
 file the same way and renames it over the path, so it too never writes
-through a symlink.  Before it is closed, the file gets the extended
+through a symlink.  A tree of files is written through directory file
+descriptors from `open_tree` and `subdir`, each opened with O_NOFOLLOW,
+so a symlink placed in the target directory cannot redirect a write
+outside it: the same confinement Go's `os.Root` gives, built from
+openat with O_NOFOLLOW on each component.  Before it is closed, the file gets the extended
 attributes a desktop uses to say where a download came from (decision
 0017):
 
@@ -49,6 +53,7 @@ _PATH_SAFE = "/%:@!$&'()*+,;=-._~"
 
 _WRITE_FLAGS = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
                 | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0))
+_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 
 
 @dataclass(frozen=True)
@@ -145,6 +150,34 @@ def replace_file(path: Path, data: bytes, prov: Provenance, *, dir_fd: int | Non
         with contextlib.suppress(OSError):
             os.unlink(made, dir_fd=dir_fd)
         raise
+
+
+def open_tree(base: Path, *, force: bool) -> int:
+    """An fd for base, created new; with force an existing directory (not a symlink) is reused.
+    The caller closes it.  Raises FileExistsError or OSError."""
+    try:
+        os.mkdir(base)
+    except FileExistsError:
+        if not force:
+            raise
+    return os.open(base, _DIR_FLAGS)
+
+
+def subdir(base_fd: int, parts: list[str]) -> int:
+    """A new fd for the directory parts/... under base_fd, made as needed, never through a symlink.
+    The caller closes it.  Raises OSError (ELOOP or ENOTDIR for a symlink or file in the way)."""
+    fd = os.dup(base_fd)
+    try:
+        for p in parts:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(p, 0o777, dir_fd=fd)
+            nxt = os.open(p, _DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def set_attributes(fd: int, path: Path, prov: Provenance) -> None:

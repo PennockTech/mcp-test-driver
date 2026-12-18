@@ -138,7 +138,7 @@ def parse_data_uri(src: str) -> DataUri | str:
     if not sep:
         return "data: URI has no comma"
     if len(payload) > MAX_ICON_BYTES * 4 // 3 + 4:
-        return f"data: URI is larger than {MAX_ICON_BYTES} bytes"
+        return f"data: URI is larger than {MAX_ICON_BYTES} octets"
     params = [p.strip() for p in header.split(";")]
     is_b64 = bool(params) and params[-1].lower() == "base64"
     media = params[0].lower() if params and "/" in params[0] else ""
@@ -182,7 +182,7 @@ def refs_in(where: str, icons: Any, referrer: str | None, spec_ref: str = SPEC_R
 
 def collect(session: McpSession, lists: dict[str, list[dict[str, Any]]]) -> list[IconRef]:
     """Every icon the connected server declares, in /icon order."""
-    referrer = getattr(session.transport, "url", None)
+    referrer = session.transport.url
     out = refs_in("serverInfo", session.server_info.get("icons"), referrer)
     for kind, key in (("tool", "name"), ("resource", "uri"), ("resource template", "uriTemplate"),
                       ("prompt", "name")):
@@ -271,7 +271,7 @@ def _check_bytes(log: DiagnosticLog, ref: IconRef, data: bytes, said: tuple[str 
                       level=Level.WARNING)
     elif claims - {actual}:
         shown = " and ".join(sorted(sanitize(c) for c in claims))
-        log.violation("icon-type-mismatch", f"{label} is declared {shown} but its bytes are {actual}", sref,
+        log.violation("icon-type-mismatch", f"{label} is declared {shown} but its data is {actual}", sref,
                       level=Level.WARNING)
     if actual == SVG:
         log.note("icon-svg", f"{label} is SVG, which can carry script; it is never rendered here", sref)

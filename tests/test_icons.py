@@ -1,6 +1,6 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""Icons: identifying bytes, the lint, fetching only from the naming origin, and /icon."""
+"""Icons: identifying octets, the lint, fetching only from the naming origin, and /icon."""
 
 from __future__ import annotations
 
@@ -220,9 +220,9 @@ class TestIconCommand:
         r = stdio_repl(SCENARIO)
         r.handle_line("/icon save 99 x.png")
         r.handle_line("/icon frob")
-        r.handle_line("/icon save 1 -f x.png")
+        r.handle_line("/icon save 1")
         out = capsys.readouterr().out
-        assert "No icon 99" in out and out.count("Usage: /icon save [-f]") == 2
+        assert "No icon 99" in out and out.count("Usage: /icon ") == 2
 
     def test_http_icon_saved_with_provenance(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
         srv = fake_http({"tools": SAMPLE_TOOLS})

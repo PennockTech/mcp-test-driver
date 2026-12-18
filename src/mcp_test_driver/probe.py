@@ -28,6 +28,7 @@ from .negotiate import ConnectOptions, connect
 from .protocol import McpError
 from .transport import (
     HttpStatusError,
+    HttpTransport,
     NoPendingMessages,
     ReceiveTimeout,
     TransportError,
@@ -95,7 +96,8 @@ def _call(ctx: Context, method: str, params: dict[str, Any] | None = None, **kw:
     """The response, with "_http_status" set on HTTP; synthetic errors for transport failures."""
     try:
         resp = ctx.session.send_request(method, params, timeout=kw.pop("timeout", PROBE_TIMEOUT), **kw)
-        status = getattr(ctx.session.transport, "last_status", None)
+        t = ctx.session.transport
+        status = t.last_status if isinstance(t, HttpTransport) else None
         return dict(resp, _http_status=status) if status is not None else resp
     except HttpStatusError as e:
         for m in e.messages:
@@ -159,11 +161,10 @@ def probe_get_stream(ctx: Context) -> Result:
     t = ctx.session.transport
     claimed = ctx.spec.has(Feature.GET_STREAM)
     intro = versions.introduced_feature(Feature.GET_STREAM)
-    open_stream = getattr(t, "open_listen_stream", None)
-    if t.kind != "http" or open_stream is None:
+    if t.kind != "http" or not isinstance(t, HttpTransport):
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.SKIP, "not Streamable HTTP", intro, claimed)
     try:
-        open_stream()
+        t.open_listen_stream()
     except HttpStatusError as e:
         if e.status == 405:
             # The stream is optional: a server without one MUST answer 405,
@@ -173,7 +174,7 @@ def probe_get_stream(ctx: Context) -> Result:
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.UNSUPPORTED, f"HTTP {e.status}", intro, claimed)
     except TransportError as e:
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.ERROR, str(e), intro, claimed)
-    getattr(t, "close_listen_stream")()
+    t.close_listen_stream()
     return Result("feature:get-stream", "HTTP GET listening stream", Outcome.SUPPORTED, "SSE stream opened", intro, claimed)
 
 
@@ -261,11 +262,9 @@ def probe_origin(ctx: Context) -> Result:
 
 def _sends_bearer(ctx: Context) -> bool:
     """Whether our requests carry a bearer token (--bearer-env, --header or OAuth)."""
-    base_headers = getattr(ctx.session.transport, "base_headers", None)
-    if base_headers is None:
-        return False
-    return any(k.lower() == "authorization" and v.lower().startswith("bearer ")
-               for k, v in base_headers().items())
+    t = ctx.session.transport
+    return isinstance(t, HttpTransport) and any(k.lower() == "authorization" and v.lower().startswith("bearer ")
+                                                for k, v in t.base_headers().items())
 
 
 # ── error-handling checks ──────────────────────────────────────────────
@@ -311,11 +310,8 @@ def check_resource_not_found(ctx: Context) -> Result:
 
 def check_parse_error(ctx: Context) -> Result:
     title = "malformed JSON gets -32700"
-    send_bytes = getattr(ctx.session.transport, "send_bytes", None)
-    if send_bytes is None:
-        return Result("check:parse-error", title, Outcome.SKIP)
     try:
-        send_bytes(b'{"jsonrpc": "2.0", "id": ')
+        ctx.session.transport.send_bytes(b'{"jsonrpc": "2.0", "id": ')
     except HttpStatusError as e:
         codes = [as_obj(as_obj(m).get("error")).get("code") for m in e.messages]
         if -32700 in codes:

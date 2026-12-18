@@ -1,6 +1,6 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""/trace list, show, save and keep: reading the trace history (decision 0020)."""
+"""/trace: showing traffic as it passes, and reading the trace history (decision 0020)."""
 
 from __future__ import annotations
 
@@ -8,16 +8,15 @@ import json
 import os
 import re
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..color import cyan_out, dim, red, yellow_out
-from ..provenance import Provenance
+from ..color import cyan_out, dim, yellow_out
 from ..render import human_size
 from ..sanitize import sanitize
 from ..tracelog import HISTORY, Comment, Message, Unavailable, parse_size
-from ..transport.base import cut, trace_limit
-from .saving import save_args, save_to_file
+from ..transport.base import DEFAULT_TRACE_LIMIT, cut, set_trace_limit, trace_limit
+from . import Args, Command, CommandError, Flag, OnOffCommand, Param, positive_number, whole_number
+from .saving import UNTRUSTED, Payload, SaveCommand, server_provenance
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -29,11 +28,19 @@ _NON_ASCII = re.compile(r"[^\x00-\x7f]")
 _NUMBER = re.compile(r"-?[0-9]+")
 
 
-def _message_number(word: str) -> int | None:
+def message_number(word: str) -> int:
     """A message number: positive, or negative to count back from the newest (-1)."""
     if not _NUMBER.fullmatch(word) or int(word) == 0:
-        return None
+        raise ValueError(f"A message number is a whole number other than 0, not {sanitize(word)!r}")
     return int(word)
+
+
+def _limit(word: str) -> int:
+    return 0 if word.lower() == "off" else whole_number(word)
+
+
+def _count(word: str) -> int:
+    return 0 if word.lower() == "off" else whole_number(word)
 
 
 def _ascii(text: str) -> str:
@@ -76,22 +83,49 @@ def _list_line(m: Message, width: int) -> str:
     return line.replace(m.direction, _arrow(m.direction), 1)
 
 
-def trace_list(words: list[str]) -> None:
-    usage = "Usage: /trace list [-w WIDTH] [n]"
-    width: int | None = None
-    newest: int | None = None
-    args = list(words)
-    while args:
-        word = args.pop(0)
-        if word == "-w" and args and args[0].isdigit():
-            width = int(args.pop(0))
-        elif word.startswith("-w") and word[2:].isdigit():
-            width = int(word[2:])
-        elif word.isdigit() and int(word) > 0 and newest is None:
-            newest = int(word)
-        else:
-            print(red(usage))
-            return
+class Trace(OnOffCommand, name="/trace", alias="/t", group="Session",
+            summary="JSON-RPC protocol tracing; list and save past messages"):
+    own_usage = "show the trace settings, or turn tracing on or off"
+    notes = "Messages are recorded in the history even with tracing off."
+
+    def set(self, repl: Repl, on: bool) -> None:
+        repl.trace_enabled = on
+        repl.session.transport.trace = on
+
+    def show(self, repl: Repl, *, changed: bool) -> None:
+        print(dim(f"Protocol tracing {'on' if repl.trace_enabled else 'off'}."))
+        if not changed:
+            show_limit()
+            show_keep()
+
+
+class TraceLimit(Command, parent=Trace, name="limit",
+                 summary=f"cut each traced message past n octets (default {DEFAULT_TRACE_LIMIT}); 0 or off shows it whole"):
+    params = (Param("n", convert=_limit, optional=True, shown="[<n>|off]"),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        n = a.opt_number("n")
+        if n is not None:
+            set_trace_limit(n or None)
+        show_limit()
+
+
+def show_limit() -> None:
+    limit = trace_limit()
+    print(dim(f"Traced messages are cut past {limit} octets." if limit else "Traced messages are shown whole."))
+
+
+class TraceList(Command, parent=Trace, name="list",
+                summary="number the n newest messages (default all), one line each, with the lines typed "
+                        f"before them as # comments; WIDTH defaults to the terminal's, or {NO_TTY_WIDTH}; 0 is uncut"):
+    flags = (Flag("-w", "width", value=whole_number, meta="WIDTH", attached=True),)
+    params = (Param("n", convert=positive_number, optional=True),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        trace_list(a.opt_number("width"), a.opt_number("n"))
+
+
+def trace_list(width: int | None, newest: int | None) -> None:
     if not HISTORY.enabled:
         print(dim("The trace history is off; turn it on with /trace keep."))
         return
@@ -111,42 +145,34 @@ def trace_list(words: list[str]) -> None:
         print(dim("No messages recorded yet."))
 
 
-def trace_show(words: list[str]) -> None:
-    usage = "Usage: /trace show [--limit=<n>] [<N>]   (N may be negative: -1 is the newest)"
-    limit = trace_limit()
-    n = -1
-    args = list(words)
-    seen_n = False
-    while args:
-        word = args.pop(0)
-        if word.startswith("--limit="):
-            value = word.removeprefix("--limit=")
-        elif word == "--limit" and args:
-            value = args.pop(0)
-        elif (number := _message_number(word)) is not None and not seen_n:
-            n, seen_n = number, True
-            continue
-        else:
-            print(red(usage))
-            return
-        if not value.isdigit():
-            print(red(usage))
-            return
-        limit = int(value) or None
-    try:
-        m = HISTORY.get(n)
-    except Unavailable as e:
-        print(red(str(e)))
-        return
+class TraceShow(Command, parent=Trace, name="show",
+                summary="show message N (default -1, the newest; negative counts back), cut at the trace "
+                        "limit; --limit=0 shows it whole"):
+    flags = (Flag("--limit", "limit", value=whole_number, meta="<n>"),)
+    params = (Param("N", convert=message_number, optional=True, shown="[<N>]"),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        limit = a.opt_number("limit")
+        trace_show(a.opt_number("N") or -1, trace_limit() if limit is None else limit or None)
+
+
+def trace_show(n: int, limit: int | None) -> None:
+    m = _message(n)
     note = f"  {sanitize(m.note)}" if m.note else ""
     if m.data is None:
         text = _ascii(m.preview.decode("utf-8", "ignore"))
         print(f"{m.number} {_arrow(m.direction)} {text}…{note}")
-        print(red(_dropped(m)))
-        return
+        raise CommandError(_dropped(m))
     # The same text the live trace shows: json.dumps escapes everything unprintable.
     text = json.dumps(json.loads(m.data))
     print(f"{m.number} {_arrow(m.direction)} {cut(text, limit)}{note}")
+
+
+def _message(n: int) -> Message:
+    try:
+        return HISTORY.get(n)
+    except Unavailable as e:
+        raise CommandError(str(e)) from None
 
 
 def _dropped(m: Message) -> str:
@@ -154,42 +180,35 @@ def _dropped(m: Message) -> str:
             f"{human_size(HISTORY.threshold)} or more is kept whole (see /trace keep).")
 
 
-def trace_save(repl: Repl, words: list[str]) -> None:
-    usage = "Usage: /trace save [-f] <N> <file>   (N may be negative: -1 is the newest)"
-    force, args = save_args(words)
-    if len(args) != 2 or (n := _message_number(args[0])) is None:
-        print(red(usage))
-        return
-    try:
-        m = HISTORY.get(n)
-    except Unavailable as e:
-        print(red(str(e)))
-        return
-    if m.data is None:
-        print(red(_dropped(m)))
-        return
-    path = Path(args[1])
-    prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None), mime_type="application/json")
-    data = m.data + b"\n"
-    if save_to_file(path, data, prov, force=force):
-        sent = "sent" if m.direction == ">>>" else "received"
-        print(dim(f"Wrote message {m.number} ({sent}, {len(data)} octets of JSON) to {path}."))
+class TraceSave(SaveCommand, parent=Trace, name="save", summary="write message N, always whole, as one line of JSON"):
+    params = (Param("N", convert=message_number), Param("file"))
+
+    def fetch(self, repl: Repl, a: Args) -> Payload:
+        m = _message(a.number("N"))
+        if m.data is None:
+            raise CommandError(_dropped(m))
+        sent = m.direction == ">>>"
+        return Payload(m.data + b"\n", server_provenance(repl, "application/json"),
+                       f"message {m.number} ({'sent' if sent else 'received'}, JSON)",
+                       advice="" if sent else UNTRUSTED)
 
 
-def trace_keep(words: list[str]) -> None:
-    usage = "Usage: /trace keep [<count>] [<size>] | /trace keep off"
-    if words == ["off"]:
-        HISTORY.configure(count=0)
-    elif words:
-        if len(words) > 2 or not words[0].isdigit():
-            print(red(usage))
-            return
-        try:
-            size = parse_size(words[1]) if len(words) > 1 else None
-        except ValueError:
-            print(red(usage))
-            return
-        HISTORY.configure(count=int(words[0]), size=size)
+class TraceKeep(Command, parent=Trace, name="keep",
+                summary="how many messages, in how many octets (64M, 512k), the history keeps; only the "
+                        "newest message of 1% of the size or more is kept whole; off stops recording"):
+    params = (Param("count", convert=_count, optional=True, shown="[<count>|off]"),
+              Param("size", convert=parse_size, optional=True, shown="[<size>]"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        count = a.opt_number("count")
+        if count == 0:
+            HISTORY.configure(count=0)
+        elif count is not None:
+            HISTORY.configure(count=count, size=a.opt_number("size"))
+        show_keep()
+
+
+def show_keep() -> None:
     if not HISTORY.enabled:
         print(dim("The trace history is off."))
         return

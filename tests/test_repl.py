@@ -248,8 +248,10 @@ class TestCommands:
         assert (tmp_path / "d" / "style.css").read_text() == "p{}"
         r.handle_line(f"/result save all:dir {tmp_path / 'd'}")
         assert "already exists" in capsys.readouterr().out
-        r.handle_line(f"/result save -f all:dir {tmp_path / 'e'}")
-        assert "-f does not apply" in capsys.readouterr().out and not (tmp_path / "e").exists()
+        (tmp_path / "d" / "style.css").write_text("mine")
+        r.handle_line(f"/result save -f all:dir {tmp_path / 'd'}")  # -f writes into it, as for every save
+        assert "Wrote 5 files under" in capsys.readouterr().out
+        assert (tmp_path / "d" / "style.css").read_text() == "p{}"
         (tmp_path / "f").symlink_to(tmp_path / "d")
         r.handle_line(f"/result save all:dir {tmp_path / 'f'}")
         assert "already exists" in capsys.readouterr().out
@@ -263,6 +265,18 @@ class TestCommands:
         r.handle_line("/help")
         out = capsys.readouterr().out
         assert "/result" in out and "/last" not in out
+
+    def test_every_shown_reply_is_the_last_response(self, make_repl: ReplFactory) -> None:
+        r = make_repl({"completions": ["alpha"], "prompts": [{"name": "p", "arguments": [{"name": "x"}]}]})
+        for line, method in [("/ping", None), ("/complete prompt p x=a", "completion/complete"),
+                             ("/subscribe file:///a", None), ("/loglevel --rpc info", None),
+                             ('/raw {"jsonrpc":"2.0","id":900,"method":"ping"}', None)]:
+            r.last_response = None
+            r.handle_line(line)
+            assert r.last_response is not None and "result" in r.last_response, line
+            if method == "completion/complete":
+                assert r.last_response["result"]["completion"]["values"] == ["alpha"]
+        assert r.last_response["id"] == 900
 
     def test_result_show_read_and_structured(self, make_repl: ReplFactory,
                                              capsys: pytest.CaptureFixture[str]) -> None:
@@ -349,12 +363,20 @@ class TestCommands:
         r.handle_line("/client")
         assert "per-request" in capsys.readouterr().out
 
-    def test_trace_toggle(self, make_repl: ReplFactory) -> None:
+    def test_bare_on_off_commands_show_state(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()
         r.handle_line("/trace on")
         assert r.session.transport.trace
-        r.handle_line("/trace")
+        for line in ("/trace", "/progress", "/otel", "/sampling", "/elicitation", "/loglevel"):
+            r.handle_line(line)
+        out = capsys.readouterr().out
+        assert r.session.transport.trace and not r.session.progress and not r.session.otel  # nothing toggled
+        assert "Protocol tracing on." in out and "Traced messages are" in out and "Progress tokens off." in out
+        assert "Per-request log level: (none)" in out and r.failures == 0
+        r.handle_line("/trace OFF")
         assert not r.session.transport.trace
+        r.handle_line("/otel maybe")
+        assert "Expected on or off, not 'maybe'" in capsys.readouterr().out and r.failures == 1
 
     def test_trace_limit(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
         from mcp_test_driver.transport.base import DEFAULT_TRACE_LIMIT, set_trace_limit, trace_limit
@@ -423,7 +445,7 @@ class TestCommands:
         r.handle_line("/trace list -w")
         assert "Usage" in capsys.readouterr().out
         r.handle_line("/trace bogus")
-        assert "Unknown /trace option" in capsys.readouterr().out
+        assert "Expected on or off, not 'bogus'" in capsys.readouterr().out
         r.handle_line("/trace keep 2 1M")
         assert HISTORY.count == 2 and HISTORY.size == 1 << 20 and "up to 2 messages" in capsys.readouterr().out
         r.handle_line("/tools")
@@ -450,7 +472,7 @@ class TestCommands:
         r.handle_line("/reconnect resolve")
         assert not r.net.pins.items() and "Forgot pinned DNS answers" in capsys.readouterr().out
         r.handle_line("/reconnect sideways")
-        assert "Unknown /reconnect option" in capsys.readouterr().out
+        assert "Unknown /reconnect subcommand 'sideways'" in capsys.readouterr().out
 
 
 class TestCmdHelp:

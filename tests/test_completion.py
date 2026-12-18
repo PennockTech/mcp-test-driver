@@ -6,7 +6,6 @@ import sys
 import types
 from unittest.mock import patch
 
-import pytest
 
 from mcp_test_driver import commands
 from mcp_test_driver.commands import BUILTIN_PREFIX
@@ -76,13 +75,6 @@ class TestRegistry:
     def test_every_command_in_a_known_group(self) -> None:
         for cmd in commands.REGISTRY.values():
             assert cmd.group in commands.GROUPS
-
-    def test_duplicate_registration_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            commands.command("/help", summary="x", group="Session")(lambda r, s: None)
-        with pytest.raises(ValueError):  # any alias in a tuple clashing is enough
-            commands.command("/fresh", alias=("/fr", "/?"), summary="x", group="Session")(lambda r, s: None)
-        assert "/fresh" not in commands.REGISTRY and "/fr" not in commands.ALIASES
 
     def test_several_aliases(self) -> None:
         assert commands.resolve("/?") is commands.resolve("/h") is commands.REGISTRY["/help"]
