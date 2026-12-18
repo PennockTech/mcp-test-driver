@@ -221,6 +221,11 @@ class Repl:
             self.cache.rebuild_completion()
             setup_readline(self.cache.completion)
             print(dim("(lists refreshed after list_changed)"))
+        self.flush_findings()
+
+    def flush_findings(self) -> None:
+        """Print the findings not yet shown.  This happens before every prompt; a command calls
+        it only when findings must come before something it prints last."""
         print_findings(self.session.findings.take_unshown())
 
     def handle_line(self, line: str) -> bool:

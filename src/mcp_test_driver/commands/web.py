@@ -7,7 +7,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim
-from ..diagnostics import print_findings
 from ..render import human_size
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
@@ -37,7 +36,6 @@ def auth_discover(repl: Repl) -> Any:
     print(bold("OAuth discovery"))
     for line in describe(disc):
         print(f"  {line}")
-    print_findings(repl.session.findings.take_unshown())
     return disc
 
 
@@ -60,7 +58,7 @@ class Auth(Command, name="/auth", group="Auth", summary="OAuth: discovery, login
 
 
 class AuthCommand(Command):
-    """An /auth subcommand: an OAuth refusal is a command error, and findings show at once."""
+    """An /auth subcommand: an OAuth refusal is a command error, shown after the findings that explain it."""
 
     def run(self, repl: Repl, a: Args) -> None:
         from ..oauth import OAuthError
@@ -70,7 +68,7 @@ class AuthCommand(Command):
         except OAuthError as e:
             raise CommandError(f"OAuth: {sanitize(str(e))}") from e
         finally:
-            print_findings(repl.session.findings.take_unshown())
+            repl.flush_findings()
 
     def auth(self, repl: Repl) -> None:
         raise NotImplementedError
@@ -145,7 +143,6 @@ def _server_card(repl: Repl, url: str) -> None:
     repl.server_card = rep
     for line in rep.lines:
         print(line)
-    print_findings(repl.session.findings.take_unshown())
 
 
 def _icon_refs(repl: Repl) -> list[IconRef]:

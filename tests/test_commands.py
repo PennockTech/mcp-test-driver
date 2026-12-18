@@ -247,6 +247,8 @@ class TestSourceRules:
         r"save_args\(": "declare flags = (FORCE,)",
         r"save_to_file\(|save_new_file\(|replace_file\(|open_tree\(": "subclass SaveCommand and return a Payload or Tree",
         r"\bWrote\b": "SaveCommand says what was written",
+        r"print_findings\(": "findings print before every prompt; repl.flush_findings() where order matters",
+        r"base64\.b64decode\(": "results.content_data decodes resource contents",
     }
 
     @pytest.mark.parametrize("path", sorted(COMMANDS_DIR.glob("*.py")), ids=lambda p: p.name)

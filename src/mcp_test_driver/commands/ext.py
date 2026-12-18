@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 from ..color import bold, dim, yellow
-from ..diagnostics import Level, print_findings
+from ..diagnostics import Level
 from ..features import APP_MIME, app_uri
 from ..messages import JsonObject, as_obj
 from ..results import content_data
@@ -274,7 +274,6 @@ class SkillsRead(Command, parent=Skills, name="read", summary="read a skill file
             data = content_data(content)[0]
             if data is not None and _check_skill_file(repl, uri, data):
                 print(dim("  size and digest verified"))
-        print_findings(repl.session.findings.take_unshown())
 
 
 class SkillsSave(SaveCommand, parent=Skills, name="save",
