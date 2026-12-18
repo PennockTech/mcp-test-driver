@@ -33,6 +33,7 @@ src/mcp_test_driver/
   icons.py       icon lint (type and size from the bytes, origin) and same-origin loading
   tracelog.py    the trace history: recent messages kept whole and numbered, for /trace list|show|save
   skillfiles.py  skills as directories: naming them, and safe local paths for their files
+  results.py     a result split into numbered blocks, their safe file names, manifest and zip
   provenance.py  writing new or replacement files, with provenance attributes (xdg, macOS quarantine)
   auth_diag.py   OAuth discovery (PRM, AS metadata) and its checks
   oauth.py       OAuth client: PKCE, CIMD/DCR, refresh, step-up
