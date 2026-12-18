@@ -1,39 +1,76 @@
 ---
 name: add-command
-description: Add or change a builtin REPL /command in mcp-test-driver (registry entry, handler, help, tab-completion, tests). Use when asked for a new slash command or a new subcommand of one.
+description: Add or change a builtin REPL /command in mcp-test-driver (its class, parameters, flags, tests). Use when asked for a new slash command or a new subcommand of one, or when a command class is refused at import.
 ---
 
 # Add a builtin `/command`
 
-One registry (`src/mcp_test_driver/commands/__init__.py`) drives dispatch,
-`/help` and tab-completion.  Registering the command is all the wiring.
+A command is a class ([decision 0021](../../../docs/decisions/0021-shared-command-behaviour.md)).
+Declaring it is all the wiring: dispatch, parsing, usage text, `/help`,
+Tab completion and usage errors come from the declaration
+(`src/mcp_test_driver/commands/base.py`; read its module docstring).
+A mistake in the declaration is a `TypeError` at import that points here.
 
 1. **Pick the module** under `commands/` by area: `server.py` (tools,
    resources, prompts, completion), `client.py` (capabilities we declare),
    `protocol_cmds.py` (raw access), `streams.py` (discover, listen),
-   `diag.py` (report, findings, probes), `web.py` (auth, server cards),
-   `ext.py` (tasks, apps, skills, extensions), `core.py` (session).
-   A new module must be added to the import at the bottom of
-   `commands/__init__.py`.
+   `diag.py` (report, findings, results, probes), `web.py` (auth, server
+   cards, icons), `ext.py` (tasks, apps, skills, extensions),
+   `trace_history.py` (`/trace`), `core.py` (session).  A new module must
+   be added to the import in `commands/__init__.py`.
 
-2. **Register the handler:**
+2. **Declare it:**
 
    ```python
-   @command("/name", alias="/n", group="Server", arg=Arg.TOOL,
-            summary="One line for /help", usage="/name <tool> [key=val ...]",
-            words=("on", "off"))
-   def cmd_name(repl: Repl, rest: str) -> None:
-       ...
+   class Read(Command, name="/read", alias="/r", group="Resources",
+              summary="Read a resource by URI"):
+       params = (Param("uri", complete=Arg.RESOURCE),)
+
+       def run(self, repl: Repl, a: Args) -> None:
+           repl.show(repl.session.read_resource(a.text("uri")))
    ```
 
-   - `group` is one of `GROUPS`; `arg` says what the first argument is,
-     for tab-completion; `words` are literal first arguments to complete.
+   - `group` is one of `GROUPS`; `summary` is the `/help` line (for a
+     subcommand, its line in the parent's usage).  `own_usage` describes
+     what a command with subcommands does by itself; `notes` adds lines.
+   - **Subcommands** are classes with `parent=`: `class TasksGet(Command,
+     parent=Tasks, name="get", summary=...)`.  Their words match in any
+     case.  A command that only holds subcommands has no `run()`; give it
+     `default = "list"` to run one when typed bare, or leave it bare to
+     print its usage.
+   - **Parameters**, in order: `Param(name, convert=whole_number,
+     optional=True, choices=(...), complete=Arg.X, shown="<id>")`.
+     `rest=True` takes the rest of the line as typed (JSON, `key=val`,
+     a path with spaces); `many=True` takes every remaining word.  Only
+     the last parameter may do either, and a required one never follows
+     an optional one.  A `ValueError` from `convert` is a usage error
+     with its message.
+   - **Flags:** `Flag("--limit", "limit", value=whole_number)` or a
+     switch `Flag("-v", "verbose")`.  They may go anywhere before `--` or
+     before a `rest` parameter.  Every command that writes a file takes
+     `FORCE` (`-f`) to replace one.
+   - Read values with the typed getters: `a.text`, `a.opt_text`,
+     `a.number`, `a.opt_number`, `a.path`, `a.flag`, `a.words`.
    - Return `False` only to end the REPL.
-   - The name and alias must be unused; registration raises on a clash.
 
-3. **Follow the rules:**
+3. **Use the shared bases** instead of writing the behaviour again.
+   `OnOffCommand` is a setting: implement `set(repl, on)` and
+   `show(repl, changed=)`; bare, it shows the setting and never toggles.
+   Its `run()` is `typing.final`; overriding it is refused at import.  If
+   several commands would share a new behaviour, add a base to
+   `base.py` with a final `run()` and a `hook` naming what subclasses
+   implement, rather than copying code between handlers.
+
+4. **Follow the rules:**
+   - Never print a usage line or parse words yourself.  Raise
+     `UsageError("why")` when the words do not fit (the usage of the
+     subcommand typed is printed) and `CommandError("what failed")` when
+     the command cannot do what was asked.  Both make `--exec` exit 1.
+     Sanitize server text before putting it in either.
    - Print server-supplied data only through `repl.show()`, `render.py`,
      `sanitize()` or `safe_json()`.
+   - Sizes in output say "octets" (or "characters" for text), never
+     "bytes".
    - Never refuse because the negotiated revision lacks the method.  Send
      it; the session records a note.  Use `repl.session.spec` only to
      choose a default mechanism.
@@ -41,19 +78,25 @@ One registry (`src/mcp_test_driver/commands/__init__.py`) drives dispatch,
      `McpSession`); do not build JSON-RPC IDs yourself.
    - Fetch lists through `repl.cache`, so unadvertised lists are fetched
      on demand with a note.
+   - **Renaming** a command or subcommand: the new name is `name=`, the
+     old one goes in `hidden_alias=(...)` so it keeps working but is
+     never shown in `/help` or offered by Tab.
 
-4. **Test** in the file for that area (`tests/test_repl.py`,
+5. **Test** in the file for that area (`tests/test_repl.py`,
    `tests/test_extensions.py`, ...): build a REPL on a fake server with
    the `make_repl` fixture pattern, call `r.handle_line("/name ...")`,
    and assert on `capsys` output and on what the fake logged
-   (`read_log(log_path)`).  If the server side is new, add a scenario key
-   to `tests/fakes/engine.py` and document it in the docstring.
+   (`read_log(log_path)`).  Check a failure with `r.failures`.  If the
+   server side is new, add a scenario key to `tests/fakes/engine.py` and
+   document it in the docstring.  `tests/test_commands.py` already checks
+   every registered command's usage, errors and grammar.
 
-5. **Docs:** `/help` is the command reference; nothing else lists
+6. **Docs:** `/help` is the command reference; nothing else lists
    commands.  Mention the command in `docs/user-guide.md` only if it
    introduces a capability worth a sentence there, and update the Driver
    column of `docs/mcp-feature-matrix.md` if it adds support for a spec
    feature.
 
-6. Try it (`try-driver` skill), then run the gate: `uv run ruff check`,
-   `uv run ty check`, `uv run pytest`.
+7. Try it (`try-driver` skill), then run the gate: `uv run ruff check`,
+   `uv run ty check`, `uv run pytest`, and `uv run tox` if completion
+   changed.

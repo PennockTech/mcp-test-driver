@@ -18,45 +18,44 @@ from ..parse import parse_args
 from ..provenance import Provenance
 from ..render import render_result
 from ..sanitize import sanitize, sanitize_any
-from . import Arg, CommandError, UsageError, command, display_tool_name
-from .saving import quiet_trace, save_args, save_to_file
+from . import FORCE, Arg, Args, Command, CommandError, Flag, Param, display_tool_name
+from .saving import quiet_trace, save_to_file
 
 if TYPE_CHECKING:
+    from ..handlers import RootsHandler
     from ..repl import Repl
 
 
 # ── tools ──────────────────────────────────────────────────────────────
 
 
-@command("/list", alias="/l", group="Tools", summary="List available tools")
-def cmd_list(repl: Repl, rest: str) -> None:
-    tools = repl.cache.ensure(repl.session, "tools")
-    if not tools:
-        print(dim("No tools available."))
-        return
-    for t in tools:
-        raw = t.get("name")
-        if not isinstance(raw, str):
-            continue
-        name = display_tool_name(raw)
-        title = t.get("title")
-        desc = sanitize_any(t.get("description", "")).split("\n", 1)[0]
-        line = f"  {bold(name)}"
-        if title:
-            line += f" ({sanitize_any(title)})"
-        tags = annotation_tags(t)
-        if tags:
-            line += " " + yellow("[" + ", ".join(tags) + "]")
-        print(f"{line}: {dim(desc)}")
+class ToolList(Command, name="/list", alias="/l", group="Tools", summary="List available tools"):
+    def run(self, repl: Repl, a: Args) -> None:
+        tools = repl.cache.ensure(repl.session, "tools")
+        if not tools:
+            print(dim("No tools available."))
+            return
+        for t in tools:
+            raw = t.get("name")
+            if not isinstance(raw, str):
+                continue
+            name = display_tool_name(raw)
+            title = t.get("title")
+            desc = sanitize_any(t.get("description", "")).split("\n", 1)[0]
+            line = f"  {bold(name)}"
+            if title:
+                line += f" ({sanitize_any(title)})"
+            tags = annotation_tags(t)
+            if tags:
+                line += " " + yellow("[" + ", ".join(tags) + "]")
+            print(f"{line}: {dim(desc)}")
 
 
-@command("/describe", alias="/d", group="Tools", arg=Arg.TOOL,
-         summary="Show a tool's full definition", usage="/describe <tool>")
-def cmd_describe(repl: Repl, rest: str) -> None:
-    name = rest.strip()
-    if not name:
-        raise UsageError
-    show_tool_help(repl.cache.completion, name)
+class Describe(Command, name="/describe", alias="/d", group="Tools", summary="Show a tool's full definition"):
+    params = (Param("tool", complete=Arg.TOOL),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        show_tool_help(repl.cache.completion, a.text("tool"))
 
 
 # ── resources ──────────────────────────────────────────────────────────
@@ -79,38 +78,29 @@ def _print_resource_like(items: list[dict[str, Any]], uri_key: str) -> None:
             print(f"    {dim(sanitize_any(r['description']))}")
 
 
-@command(
-    "/resource",
-    alias="/lr",
-    hidden_alias=("/resources",),
-    group="Resources",
-    arg=Arg.NONE,
-    summary="List resources, or save one to a file",
-    usage="/resource [list]        list resources\n"
-          "/resource save [-f] <uri|name> <file>   write the resource's content to a new file;\n"
-          "                         a name works when only one listed resource has it:\n"
-          "                         text as UTF-8, a blob decoded to its bytes;\n"
-          "                         -f replaces an existing file, never writing through a symlink",
-    words=("list", "save"),
-    word_args={"save": Arg.RESOURCE_TARGET},
-)
-def cmd_resource(repl: Repl, rest: str) -> None:
-    words = rest.split()
-    if not words or words == ["list"]:
-        _list_resources(repl)
-        return
-    force, args = save_args(words[1:])
-    if words[0] != "save" or len(args) != 2:
-        raise UsageError
-    _save_resource(repl, _resource_uri(repl, args[0]), Path(args[1]), force=force)
+class Resource(Command, name="/resource", alias="/lr", hidden_alias=("/resources",), group="Resources",
+               summary="List resources, or save one to a file"):
+    default = "list"
 
 
-def _list_resources(repl: Repl) -> None:
-    items = repl.cache.ensure(repl.session, "resources")
-    if not items:
-        print(dim("No resources available."))
-        return
-    _print_resource_like(items, "uri")
+class ResourceList(Command, parent=Resource, name="list", summary="list resources"):
+    def run(self, repl: Repl, a: Args) -> None:
+        items = repl.cache.ensure(repl.session, "resources")
+        if not items:
+            print(dim("No resources available."))
+            return
+        _print_resource_like(items, "uri")
+
+
+class ResourceSave(Command, parent=Resource, name="save",
+                   summary="write the resource's content to a new file: text as UTF-8, a blob decoded; a name "
+                           "works when only one listed resource has it; -f replaces an existing file, never "
+                           "writing through a symlink"):
+    flags = (FORCE,)
+    params = (Param("target", complete=Arg.RESOURCE_TARGET, shown="<uri|name>"), Param("file"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _save_resource(repl, _resource_uri(repl, a.text("target")), a.path("file"), force=a.flag("force"))
 
 
 def _resource_uri(repl: Repl, target: str) -> str:
@@ -158,49 +148,48 @@ def _save_resource(repl: Repl, uri: str, path: Path, *, force: bool) -> None:
                   "/trace save -1 <file> keeps the whole response."))
 
 
-@command("/templates", alias="/lt", group="Resources", summary="List resource templates")
-def cmd_templates(repl: Repl, rest: str) -> None:
-    items = repl.cache.ensure(repl.session, "templates")
-    if not items:
-        print(dim("No resource templates available."))
-        return
-    _print_resource_like(items, "uriTemplate")
+class Templates(Command, name="/templates", alias="/lt", group="Resources", summary="List resource templates"):
+    def run(self, repl: Repl, a: Args) -> None:
+        items = repl.cache.ensure(repl.session, "templates")
+        if not items:
+            print(dim("No resource templates available."))
+            return
+        _print_resource_like(items, "uriTemplate")
 
 
-@command("/read", alias="/r", group="Resources", arg=Arg.RESOURCE,
-         summary="Read a resource by URI", usage="/read <uri>")
-def cmd_read(repl: Repl, rest: str) -> None:
-    uri = rest.strip()
-    if not uri:
-        raise UsageError
-    repl.show(repl.session.read_resource(uri))
+class Read(Command, name="/read", alias="/r", group="Resources", summary="Read a resource by URI"):
+    params = (Param("uri", complete=Arg.RESOURCE),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.show(repl.session.read_resource(a.text("uri")))
 
 
-@command("/subscribe", alias="/sub", group="Resources", arg=Arg.RESOURCE,
-         summary="Subscribe to resource updates", usage="/subscribe <uri>")
-def cmd_subscribe(repl: Repl, rest: str) -> None:
-    uri = rest.strip()
-    if not uri:
-        raise UsageError
-    repl.session.subscribe_resource(uri)
-    print(dim(f"Subscribed to {sanitize(uri)}."))
+class Subscribe(Command, name="/subscribe", alias="/sub", group="Resources", summary="Subscribe to resource updates"):
+    params = (Param("uri", complete=Arg.RESOURCE),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.session.subscribe_resource(a.text("uri"))
+        print(dim(f"Subscribed to {sanitize(a.text('uri'))}."))
 
 
-@command("/unsubscribe", alias="/unsub", group="Resources", arg=Arg.RESOURCE,
-         summary="Unsubscribe from resource updates", usage="/unsubscribe <uri>")
-def cmd_unsubscribe(repl: Repl, rest: str) -> None:
-    uri = rest.strip()
-    if not uri:
-        raise UsageError
-    repl.session.unsubscribe_resource(uri)
-    print(dim(f"Unsubscribed from {sanitize(uri)}."))
+class Unsubscribe(Command, name="/unsubscribe", alias="/unsub", group="Resources",
+                  summary="Unsubscribe from resource updates"):
+    params = (Param("uri", complete=Arg.RESOURCE),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.session.unsubscribe_resource(a.text("uri"))
+        print(dim(f"Unsubscribed from {sanitize(a.text('uri'))}."))
 
 
 # ── prompts ────────────────────────────────────────────────────────────
 
 
-@command("/prompts", alias="/lp", group="Prompts", summary="List prompts")
-def cmd_prompts(repl: Repl, rest: str) -> None:
+class Prompts(Command, name="/prompts", alias="/lp", group="Prompts", summary="List prompts"):
+    def run(self, repl: Repl, a: Args) -> None:
+        _print_prompts(repl)
+
+
+def _print_prompts(repl: Repl) -> None:
     prompts = repl.cache.ensure(repl.session, "prompts")
     if not prompts:
         print(dim("No prompts available."))
@@ -239,44 +228,55 @@ def _string_args(args: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-@command("/prompt", alias="/p", group="Prompts", arg=Arg.PROMPT,
-         summary="Get a prompt (with optional arguments)", usage="/prompt <name> [key=val ...]")
-def cmd_prompt(repl: Repl, rest: str) -> None:
-    parts = rest.strip().split(None, 1)
-    if not parts:
-        raise UsageError
-    name = parts[0]
-    arguments = parse_args(parts[1]) if len(parts) > 1 else {}
-    repl.show(repl.session.get_prompt(name, _string_args(arguments) or None))
+ARGUMENTS = Param("arguments", rest=True, optional=True, shown="[key=val ...]")
+
+
+class Prompt(Command, name="/prompt", alias="/p", group="Prompts", summary="Get a prompt (with optional arguments)"):
+    params = (Param("name", complete=Arg.PROMPT), ARGUMENTS)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        text = a.opt_text("arguments")
+        arguments = parse_args(text) if text else {}
+        repl.show(repl.session.get_prompt(a.text("name"), _string_args(arguments) or None))
 
 
 # ── completion ─────────────────────────────────────────────────────────
 
 
-@command(
-    "/complete",
-    alias="/c",
-    group="Server",
-    summary="Ask the server to complete a prompt or resource-template argument",
-    usage=(
-        "/complete prompt <name> <arg>=<partial> [ctx_key=val ...]\n"
-        "/complete resource <uri-template> <arg>=<partial> [ctx_key=val ...]\n"
-        "Extra key=val pairs are sent as context.arguments (2025-06-18+)."
-    ),
-    words=("prompt", "resource"),
-)
-def cmd_complete(repl: Repl, rest: str) -> None:
-    parts = rest.split(None, 3)
-    if len(parts) < 3 or parts[0] not in ("prompt", "resource") or "=" not in parts[2]:
-        raise UsageError
-    kind, target, argspec = parts[0], parts[1], parts[2]
-    arg_name, _, partial = argspec.partition("=")
-    ctx = _string_args(parse_args(parts[3])) if len(parts) > 3 else None
-    ref = (
-        {"type": "ref/prompt", "name": target}
-        if kind == "prompt"
-        else {"type": "ref/resource", "uri": target}
-    )
+class Complete(Command, name="/complete", alias="/c", group="Server",
+               summary="Ask the server to complete a prompt or resource-template argument"):
+    notes = "Extra key=val pairs are sent as context.arguments (2025-06-18+)."
+
+
+def _argspec(word: str) -> str:
+    if "=" not in word:
+        raise ValueError(f"Expected <arg>=<partial>, not {sanitize(word)!r}")
+    return word
+
+
+_ARGSPEC = Param("argspec", convert=_argspec, shown="<arg>=<partial>")
+_CONTEXT = Param("context", rest=True, optional=True, shown="[ctx_key=val ...]")
+
+
+class CompletePrompt(Command, parent=Complete, name="prompt", summary="complete an argument of a prompt"):
+    params = (Param("name", complete=Arg.PROMPT), _ARGSPEC, _CONTEXT)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _complete(repl, {"type": "ref/prompt", "name": a.text("name")}, a)
+
+
+class CompleteResource(Command, parent=Complete, name="resource",
+                       summary="complete a variable of a resource template"):
+    params = (Param("uri-template"), _ARGSPEC, _CONTEXT)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _complete(repl, {"type": "ref/resource", "uri": a.text("uri-template")}, a)
+
+
+def _complete(repl: Repl, ref: dict[str, str], a: Args) -> None:
+    arg_name, _, partial = a.text("argspec").partition("=")
+    text = a.opt_text("context")
+    ctx = _string_args(parse_args(text)) if text else None
     result = repl.session.complete(ref, arg_name, partial, ctx)
     completion = result.get("completion")
     if not isinstance(completion, dict):
@@ -303,70 +303,44 @@ def cmd_complete(repl: Repl, rest: str) -> None:
 # ── utilities ──────────────────────────────────────────────────────────
 
 
-@command("/ping", group="Server", summary="Ping the server")
-def cmd_ping(repl: Repl, rest: str) -> None:
-    repl.session.ping()
-    print(dim("Pong."))
+class Ping(Command, name="/ping", group="Server", summary="Ping the server"):
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.session.ping()
+        print(dim("Pong."))
 
 
 LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 
 
-@command(
-    "/loglevel",
-    alias="/ll",
-    group="Server",
-    arg=Arg.LEVEL,
-    summary="Set the server log level",
-    usage=(
-        "/loglevel               show the per-request level and the levels there are\n"
-        "/loglevel <level> [--rpc]\n"
-        "Handshake era: sends logging/setLevel.  2026-07-28+: sets the per-request\n"
-        "_meta log level instead, unless --rpc forces logging/setLevel.\n"
-        "/loglevel off clears the per-request level."
-    ),
-)
-def cmd_loglevel(repl: Repl, rest: str) -> None:
-    words = rest.split()
-    force_rpc = "--rpc" in words
-    words = [w for w in words if w != "--rpc"]
-    if not words:
-        current = repl.session.log_level or "(none)"
-        print(dim(f"Per-request log level: {current}.  Levels: {', '.join(LOG_LEVELS)}."))
-        return
-    if len(words) > 1:
-        raise UsageError
-    level = words[0]
-    if level not in LOG_LEVELS and level != "off":
-        print(yellow(f"Note: {sanitize(level)!r} is not an RFC 5424 level; sending anyway."))
-    if repl.session.state.era == "stateless" and not force_rpc:
-        repl.session.log_level = None if level == "off" else level
-        print(dim(f"Per-request log level: {repl.session.log_level or 'off'}."))
-        return
-    repl.session.set_log_level(level)
-    print(dim(f"Log level set to {sanitize(level)}."))
+class LogLevel(Command, name="/loglevel", alias="/ll", group="Server", summary="Set the server log level"):
+    flags = (Flag("--rpc", "rpc"),)
+    params = (Param("level", optional=True, complete=Arg.LEVEL),)
+    own_usage = "bare, show the per-request level and the levels; else set the level"
+    notes = ("Handshake era: sends logging/setLevel.  2026-07-28+: sets the per-request\n"
+             "_meta log level instead, unless --rpc forces logging/setLevel.\n"
+             "/loglevel off clears the per-request level.")
+
+    def run(self, repl: Repl, a: Args) -> None:
+        level = a.opt_text("level")
+        if level is None:
+            current = repl.session.log_level or "(none)"
+            print(dim(f"Per-request log level: {current}.  Levels: {', '.join(LOG_LEVELS)}."))
+            return
+        if level not in LOG_LEVELS and level != "off":
+            print(yellow(f"Note: {sanitize(level)!r} is not an RFC 5424 level; sending anyway."))
+        if repl.session.state.era == "stateless" and not a.flag("rpc"):
+            repl.session.log_level = None if level == "off" else level
+            print(dim(f"Per-request log level: {repl.session.log_level or 'off'}."))
+            return
+        repl.session.set_log_level(level)
+        print(dim(f"Log level set to {sanitize(level)}."))
 
 
-@command(
-    "/roots",
-    group="Server",
-    summary="Show or change the roots capability",
-    usage=(
-        "/roots                show roots\n"
-        "/roots on [path]      advertise path (default cwd); takes effect on /reconnect\n"
-        "/roots off            stop advertising roots; takes effect on /reconnect\n"
-        "/roots add <path>     add a root under the base path, then notify the server\n"
-        "/roots remove <uri>   remove a root, then notify the server"
-    ),
-    words=("on", "off", "add", "remove"),
-)
-def cmd_roots(repl: Repl, rest: str) -> None:
-    session = repl.session
-    parts = rest.split(None, 1)
-    sub = parts[0].lower() if parts else ""
-    arg = parts[1].strip() if len(parts) > 1 else ""
-    handler = session.roots_handler
-    if not sub:
+class Roots(Command, name="/roots", group="Server", summary="Show or change the roots capability"):
+    own_usage = "show roots"
+
+    def run(self, repl: Repl, a: Args) -> None:
+        handler = repl.session.roots_handler
         if handler is None:
             print(dim("Roots: disabled"))
             print(dim("  Use /roots on [path] to enable, then /reconnect."))
@@ -375,32 +349,59 @@ def cmd_roots(repl: Repl, rest: str) -> None:
         print(f"  Base: {handler.base}")
         for r in handler.roots:
             print(f"  {dim(r['uri'])}  {r.get('name', '')}")
-        return
-    if sub == "on":
+
+
+class RootsOn(Command, parent=Roots, name="on", summary="advertise path (default cwd); takes effect on /reconnect"):
+    params = (Param("path", rest=True, optional=True),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        session = repl.session
+        path = a.opt_text("path")
         try:
-            session.enable_roots(Path(arg) if arg else Path.cwd())
+            session.enable_roots(Path(path) if path else Path.cwd())
         except (OSError, ValueError) as e:
-            raise CommandError(f"Cannot set roots: {e}")
+            raise CommandError(f"Cannot set roots: {e}") from e
         print(dim(f"Roots enabled for {session.roots_handler.base if session.roots_handler else '?'}."))
         print(dim("Run /reconnect for the server to see this."))
-    elif sub == "off":
-        session.disable_roots()
+
+
+class RootsOff(Command, parent=Roots, name="off", summary="stop advertising roots; takes effect on /reconnect"):
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.session.disable_roots()
         print(dim("Roots disabled.  Run /reconnect for the server to see this."))
-    elif sub in ("add", "remove"):
-        if handler is None:
-            raise CommandError("Roots are not enabled; use /roots on first.")
-        if not arg:
-            raise UsageError
+
+
+class RootsAdd(Command, parent=Roots, name="add", summary="add a root under the base path, then notify the server"):
+    params = (Param("path", rest=True),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        handler = _roots_handler(repl)
         try:
-            if sub == "add":
-                handler.add_root(Path(arg))
-            elif not handler.remove_root(arg):
-                raise CommandError(f"No root {sanitize(arg)}")
+            handler.add_root(Path(a.text("path")))
         except (OSError, ValueError) as e:
-            raise CommandError(f"Cannot {sub} root: {e}")
-        if session.roots_list_changed():
-            print(dim("Sent notifications/roots/list_changed."))
-        else:
-            print(dim("Roots updated; the server learns of it on its next roots/list."))
+            raise CommandError(f"Cannot add root: {e}") from e
+        _roots_changed(repl)
+
+
+class RootsRemove(Command, parent=Roots, name="remove", summary="remove a root, then notify the server"):
+    params = (Param("uri", rest=True),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        uri = a.text("uri")
+        if not _roots_handler(repl).remove_root(uri):
+            raise CommandError(f"No root {sanitize(uri)}")
+        _roots_changed(repl)
+
+
+def _roots_handler(repl: Repl) -> RootsHandler:
+    handler = repl.session.roots_handler
+    if handler is None:
+        raise CommandError("Roots are not enabled; use /roots on first.")
+    return handler
+
+
+def _roots_changed(repl: Repl) -> None:
+    if repl.session.roots_list_changed():
+        print(dim("Sent notifications/roots/list_changed."))
     else:
-        raise UsageError
+        print(dim("Roots updated; the server learns of it on its next roots/list."))

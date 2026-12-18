@@ -112,11 +112,11 @@ def test_list_shows_stub_and_sanitizes(capsys: pytest.CaptureFixture[str]) -> No
     HISTORY.record("<<<", msg(1, 5000))
     HISTORY.record("<<<", msg(2, 6000))
     HISTORY.comment("evil \x1b[31m\u202e typed")
-    trace_list(["-w", "80"])
+    trace_list(80, None)
     out = capsys.readouterr().out.splitlines()
     assert out[0].endswith("…[dropped, 4.9 KiB]") and len(out[0]) == 80
     assert len(out[1]) == 80 and "dropped" not in out[1]
     assert out[2] == "# evil  typed"  # escape sequence and bidi override removed
     with pytest.raises(CommandError, match="only the newest message of 1000 B or more"):
-        trace_show(["1"])
+        trace_show(1, 1024)
     assert capsys.readouterr().out.startswith("1 <<< ")  # the preview is still shown

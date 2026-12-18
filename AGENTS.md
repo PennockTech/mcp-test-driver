@@ -42,6 +42,10 @@ The reasons are in the numbered decisions under `docs/decisions/`.
    `git checkout -- uv.lock`. (0014)
 8. **Never change the version or create a tag**, and never skip hooks or
    signing. (0013)
+9. **A builtin command declares its words.**  It is a `Command`
+   subclass; it never parses its words, writes its usage or prints a
+   usage error itself, and shared behaviour goes in a base class.  The
+   add-command skill says how. (0021)
 
 ## Conventions
 

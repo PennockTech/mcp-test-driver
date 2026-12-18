@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim, yellow
@@ -13,7 +14,7 @@ from ..messages import Kind, as_obj, classify
 from ..protocol import META_SUBSCRIPTION_ID
 from ..sanitize import safe_json, sanitize
 from ..transport import HttpStatusError, NoPendingMessages, ReceiveTimeout, TransportError
-from . import CommandError, command
+from . import Args, Command, CommandError, Param
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -22,17 +23,17 @@ _DEFAULT_LISTEN_SECS = 30.0
 _FILTER_WORDS = {"tools": "toolsListChanged", "prompts": "promptsListChanged", "resources": "resourcesListChanged"}
 
 
-@command("/discover", group="Server",
-         summary="Send server/discover (2026-07-28) and show the result, in any era")
-def cmd_discover(repl: Repl, rest: str) -> None:
-    repl.show(repl.session.send_request("server/discover"))
+class Discover(Command, name="/discover", group="Server",
+               summary="Send server/discover (2026-07-28) and show the result, in any era"):
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.show(repl.session.send_request("server/discover"))
 
 
-def _parse_listen(rest: str) -> tuple[float, dict[str, Any]]:
+def _parse_listen(words: Sequence[str]) -> tuple[float, dict[str, Any]]:
     secs = _DEFAULT_LISTEN_SECS
     flt: dict[str, Any] = {}
     uris: list[str] = []
-    for word in rest.split():
+    for word in words:
         if word.replace(".", "", 1).isdigit():
             secs = float(word)
         elif word in _FILTER_WORDS:
@@ -46,21 +47,20 @@ def _parse_listen(rest: str) -> tuple[float, dict[str, Any]]:
     return secs, flt
 
 
-@command(
-    "/listen",
-    group="Server",
-    summary="Listen for unsolicited server messages for a while (Ctrl-C stops)",
-    usage=(
-        "/listen [secs] [tools] [prompts] [resources] [uri ...]\n"
-        "2026-07-28: opens subscriptions/listen with the given filter (default: all\n"
-        "list changes; URIs subscribe to resource updates).\n"
-        "Earlier revisions over HTTP: opens the GET listening stream.\n"
-        "stdio, earlier revisions: just waits, showing whatever arrives."
-    ),
-    words=("tools", "prompts", "resources"),
-)
-def cmd_listen(repl: Repl, rest: str) -> None:
-    secs, flt = _parse_listen(rest)
+class Listen(Command, name="/listen", group="Server",
+             summary="Listen for unsolicited server messages for a while (Ctrl-C stops)"):
+    params = (Param("filter", rest=True, optional=True, choices=tuple(_FILTER_WORDS),
+                    shown="[secs] [tools] [prompts] [resources] [uri ...]"),)
+    notes = ("2026-07-28: opens subscriptions/listen with the given filter (default: all\n"
+             "list changes; URIs subscribe to resource updates).\n"
+             "Earlier revisions over HTTP: opens the GET listening stream.\n"
+             "stdio, earlier revisions: just waits, showing whatever arrives.")
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _listen(repl, *_parse_listen((a.opt_text("filter") or "").split()))
+
+
+def _listen(repl: Repl, secs: float, flt: dict[str, Any]) -> None:
     session = repl.session
     if session.state.era == "stateless":
         _listen_stateless(repl, secs, flt)

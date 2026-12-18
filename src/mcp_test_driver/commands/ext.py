@@ -23,8 +23,8 @@ from ..skillfiles import Skill, open_tree, relative_parts, skill_of, subdir
 from ..skillfiles import resolve as resolve_skill
 from ..tasks import TASKS_EXTENSION, print_task
 from ..versions import Feature
-from . import Arg, CommandError, UsageError, command
-from .saving import quiet_trace, save_args, save_to_file
+from . import FORCE, Arg, Args, Command, CommandError, Param
+from .saving import quiet_trace, save_to_file
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -33,25 +33,34 @@ if TYPE_CHECKING:
 # ── declaring extensions ───────────────────────────────────────────────
 
 
-@command(
-    "/extension",
-    group="Client",
-    summary="Show extensions both sides declare, or declare one ourselves",
-    usage="/extension                    show\n/extension add ID [{settings}]  declare (off by default)\n"
-          "/extension remove ID",
-    words=("add", "remove"),
-)
-def cmd_extension(repl: Repl, rest: str) -> None:
+class Extension(Command, name="/extension", group="Client",
+                summary="Show extensions both sides declare, or declare one ourselves"):
+    own_usage = "show"
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _show_extensions(repl)
+
+
+class ExtensionAdd(Command, parent=Extension, name="add", summary="declare (off by default)"):
+    params = (Param("ID"), Param("settings", rest=True, optional=True, shown="[{settings}]"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        settings = a.opt_text("settings")
+        repl.session.extensions[a.text("ID")] = parse_args(settings) if settings else {}
+        print(dim(f"Declared {sanitize(a.text('ID'))}.  Handshake-era servers see it after /reconnect."))
+        _show_extensions(repl)
+
+
+class ExtensionRemove(Command, parent=Extension, name="remove", summary="stop declaring it"):
+    params = (Param("ID"),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.session.extensions.pop(a.text("ID"), None)
+        _show_extensions(repl)
+
+
+def _show_extensions(repl: Repl) -> None:
     session = repl.session
-    words = rest.split(None, 2)
-    if words and words[0] == "add" and len(words) > 1:
-        settings = parse_args(words[2]) if len(words) > 2 else {}
-        session.extensions[words[1]] = settings
-        print(dim(f"Declared {sanitize(words[1])}.  Handshake-era servers see it after /reconnect."))
-    elif words and words[0] == "remove" and len(words) > 1:
-        session.extensions.pop(words[1], None)
-    elif words:
-        raise UsageError
     server_ext = as_obj(session.server_capabilities.get("extensions"))
     print(bold("Server extensions:"))
     for k, v in server_ext.items():
@@ -68,98 +77,95 @@ def cmd_extension(repl: Repl, rest: str) -> None:
 # ── tasks ──────────────────────────────────────────────────────────────
 
 
-@command("/task", group="Tools", arg=Arg.TOOL,
-         summary="Call a tool as a task (2025-11-25 params.task, or the 2026 tasks extension)",
-         usage="/task <tool> [key=val ...]")
-def cmd_task(repl: Repl, rest: str) -> None:
-    parts = rest.strip().split(None, 1)
-    if not parts:
-        raise UsageError
-    state = repl.cache.completion
-    name = state.real_tool_name(parts[0])
-    arguments = parse_args(parts[1]) if len(parts) > 1 else {}
-    session = repl.session
-    params: dict[str, Any] = {"name": name, "arguments": arguments}
-    if session.spec.has(Feature.TASKS_CORE) or session.state.era == "handshake":
-        params["task"] = {}
-    elif TASKS_EXTENSION not in session.extensions:
-        session.extensions[TASKS_EXTENSION] = {}
-        print(dim(f"(declaring {TASKS_EXTENSION} for this and later requests)"))
-    repl.show_call(session.send_request("tools/call", params))
+class Task(Command, name="/task", group="Tools",
+           summary="Call a tool as a task (2025-11-25 params.task, or the 2026 tasks extension)"):
+    params = (Param("tool", complete=Arg.TOOL), Param("arguments", rest=True, optional=True, shown="[key=val ...]"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        name = repl.cache.completion.real_tool_name(a.text("tool"))
+        text = a.opt_text("arguments")
+        session = repl.session
+        params: dict[str, Any] = {"name": name, "arguments": parse_args(text) if text else {}}
+        if session.spec.has(Feature.TASKS_CORE) or session.state.era == "handshake":
+            params["task"] = {}
+        elif TASKS_EXTENSION not in session.extensions:
+            session.extensions[TASKS_EXTENSION] = {}
+            print(dim(f"(declaring {TASKS_EXTENSION} for this and later requests)"))
+        repl.show_call(session.send_request("tools/call", params))
 
 
-@command(
-    "/tasks",
-    group="Tools",
-    summary="Inspect and manage tasks",
-    usage=(
-        "/tasks list                 (2025-11-25 core tasks)\n"
-        "/tasks get <id>\n"
-        "/tasks wait <id>            follow until done\n"
-        "/tasks result <id>          (2025-11-25: the outcome; blocks until done)\n"
-        "/tasks update <id> {json}   (extension: inputResponses)\n"
-        "/tasks cancel <id>"
-    ),
-    words=("list", "get", "wait", "result", "update", "cancel"),
-)
-def cmd_tasks(repl: Repl, rest: str) -> None:
-    from ..tasks import TaskHandle, follow
+class Tasks(Command, name="/tasks", group="Tools", summary="Inspect and manage tasks"):
+    default = "list"
 
-    words = rest.split(None, 2)
-    sub = words[0] if words else "list"
-    session = repl.session
-    if sub == "list":
-        result = session.call("tasks/list")
-        tasks = result.get("tasks")
+
+class TasksList(Command, parent=Tasks, name="list", summary="(2025-11-25 core tasks)"):
+    def run(self, repl: Repl, a: Args) -> None:
+        tasks = repl.session.call("tasks/list").get("tasks")
         for t in tasks if isinstance(tasks, list) else []:
             print_task(as_obj(t))
         if not tasks:
             print(dim("No tasks."))
-        return
-    if len(words) < 2:
-        raise UsageError
-    task_id = words[1]
-    if sub == "get":
-        print_task(session.call("tasks/get", {"taskId": task_id}))
-    elif sub == "wait":
+
+
+_TASK_ID = Param("taskId", shown="<id>")
+
+
+class TasksGet(Command, parent=Tasks, name="get", summary="(tasks/get)"):
+    params = (_TASK_ID,)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        print_task(repl.session.call("tasks/get", {"taskId": a.text("taskId")}))
+
+
+class TasksWait(Command, parent=Tasks, name="wait", summary="follow until done"):
+    params = (_TASK_ID,)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        from ..tasks import TaskHandle, follow
+
+        session, task_id = repl.session, a.text("taskId")
         task = session.call("tasks/get", {"taskId": task_id})
         gen = "core" if session.spec.has(Feature.TASKS_CORE) else "extension"
         repl.show(follow(session, TaskHandle(task_id, gen, task)))
-    elif sub == "result":
-        repl.show(session.send_request("tasks/result", {"taskId": task_id}))
-    elif sub == "update":
-        responses = parse_args(words[2]) if len(words) > 2 else {}
-        session.call("tasks/update", {"taskId": task_id, "inputResponses": responses})
+
+
+class TasksResult(Command, parent=Tasks, name="result", summary="(2025-11-25: the outcome; blocks until done)"):
+    params = (_TASK_ID,)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.show(repl.session.send_request("tasks/result", {"taskId": a.text("taskId")}))
+
+
+class TasksUpdate(Command, parent=Tasks, name="update", summary="(extension: inputResponses)"):
+    params = (_TASK_ID, Param("responses", rest=True, optional=True, shown="{json}"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        text = a.opt_text("responses")
+        repl.session.call("tasks/update", {"taskId": a.text("taskId"),
+                                           "inputResponses": parse_args(text) if text else {}})
         print(dim("Sent."))
-    elif sub == "cancel":
-        result = session.call("tasks/cancel", {"taskId": task_id})
+
+
+class TasksCancel(Command, parent=Tasks, name="cancel", summary="(tasks/cancel)"):
+    params = (_TASK_ID,)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        result = repl.session.call("tasks/cancel", {"taskId": a.text("taskId")})
         if result:
             print_task(result)
         else:
             print(dim("Cancellation requested."))
-    else:
-        raise UsageError(f"Unknown /tasks subcommand {sanitize(sub)!r}")
 
 
 # ── MCP Apps (SEP-1865) ────────────────────────────────────────────────
 
 
-@command(
-    "/app",
-    group="Resources",
-    summary="MCP Apps: list tools with UI resources, or save one to a file",
-    usage="/app                   list tools with ui:// resources\n"
-          "/app save [-f] <tool|uri> <file>   write the HTML to a new file (it is untrusted);\n"
-          "                         -f replaces an existing file, never writing through a symlink",
-    words=("save",),
-    word_args={"save": Arg.APP},
-)
-def cmd_app(repl: Repl, rest: str) -> None:
-    words = rest.split()
-    tools = repl.cache.ensure(repl.session, "tools")
-    if not words:
+class App(Command, name="/app", group="Resources", summary="MCP Apps: list tools with UI resources, or save one to a file"):
+    own_usage = "list tools with ui:// resources"
+
+    def run(self, repl: Repl, a: Args) -> None:
         found = False
-        for t in tools:
+        for t in repl.cache.ensure(repl.session, "tools"):
             uri = app_uri(t)
             if uri:
                 found = True
@@ -170,30 +176,36 @@ def cmd_app(repl: Repl, rest: str) -> None:
                 print(f"  {dim('resource')} {sanitize_any(r.get('uri'))}")
         if not found:
             print(dim("No MCP App resources."))
-        return
-    force, args = save_args(words[1:])
-    if words[0] != "save" or len(args) != 2:
-        raise UsageError
-    target, path = args[0], Path(args[1])
-    real = repl.cache.completion.real_tool_name(target)
-    uri = next((u for t in tools if t.get("name") == real and (u := app_uri(t))), target)
-    with quiet_trace():
-        result = repl.session.call("resources/read", {"uri": uri})
-    contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
-    html = next((c for c in contents if isinstance(c.get("text"), str)), None)
-    if html is None:
-        raise CommandError(f"No text content at {sanitize(uri)}")
-    if not str(html.get("mimeType", "")).startswith(APP_MIME):
-        repl.session.findings.violation("app-mime", f"{sanitize(uri)} is not {APP_MIME}", "SEP-1865",
-                                        level=Level.WARNING)
-    body = html["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
-    prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-    save_to_file(path, body, prov, force=force)
-    print(dim(f"Wrote {len(body)} bytes of UTF-8 to {path}.  It is server-supplied HTML: "
-              "open it in a sandboxed browser profile."))
-    ui = as_obj(html.get("_meta")).get("ui")
-    if ui:
-        print(dim(f"  _meta.ui: {safe_json(ui, indent=None)}"))
+
+
+class AppSave(Command, parent=App, name="save",
+              summary="write the HTML to a new file (it is untrusted); -f replaces an existing file, never "
+                      "writing through a symlink"):
+    flags = (FORCE,)
+    params = (Param("target", complete=Arg.APP, shown="<tool|uri>"), Param("file"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        tools = repl.cache.ensure(repl.session, "tools")
+        target, path = a.text("target"), a.path("file")
+        real = repl.cache.completion.real_tool_name(target)
+        uri = next((u for t in tools if t.get("name") == real and (u := app_uri(t))), target)
+        with quiet_trace():
+            result = repl.session.call("resources/read", {"uri": uri})
+        contents = [as_obj(c) for c in result.get("contents", []) if isinstance(c, dict)]
+        html = next((c for c in contents if isinstance(c.get("text"), str)), None)
+        if html is None:
+            raise CommandError(f"No text content at {sanitize(uri)}")
+        if not str(html.get("mimeType", "")).startswith(APP_MIME):
+            repl.session.findings.violation("app-mime", f"{sanitize(uri)} is not {APP_MIME}", "SEP-1865",
+                                            level=Level.WARNING)
+        body = html["text"].encode("utf-8", "replace")  # a lone surrogate cannot be UTF-8
+        prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
+        save_to_file(path, body, prov, force=a.flag("force"))
+        print(dim(f"Wrote {len(body)} bytes of UTF-8 to {path}.  It is server-supplied HTML: "
+                  "open it in a sandboxed browser profile."))
+        ui = as_obj(html.get("_meta")).get("ui")
+        if ui:
+            print(dim(f"  _meta.ui: {safe_json(ui, indent=None)}"))
 
 
 # ── skills (SEP-2640) ──────────────────────────────────────────────────
@@ -230,26 +242,11 @@ def _load_skills(repl: Repl) -> None:
     repl.cache.completion.skill_targets[:] = sorted({sanitize(t) for t in targets})
 
 
-@command(
-    "/skills",
-    group="Resources",
-    arg=Arg.SKILL,
-    summary="Skills extension: list, describe, read and save skills (verifying digests)",
-    usage="/skills                list (skills/list), with each skill's files\n"
-          "/skills get <uri>      (skills/get)\n"
-          "/skills read <uri>     read a skill file, checking its listed size and digest\n"
-          "/skills save [-f] <skill> <dir>   write every file of a skill under a new directory\n"
-          "/skills save [-f] <skill>/<path> <file>   write one file of it (a skill:// URI works too)\n"
-          "                         <skill> is a name or path from /skills; files are checked\n"
-          "                         against the listing and written even if they differ; -f\n"
-          "                         replaces existing files, never writing through a symlink",
-    words=("get", "read", "save"),
-    word_args={"save": Arg.SKILL},
-)
-def cmd_skills(repl: Repl, rest: str) -> None:
-    words = rest.split()
-    session = repl.session
-    if not words:
+class Skills(Command, name="/skills", group="Resources",
+             summary="Skills extension: list, describe, read and save skills (verifying digests)"):
+    own_usage = "list (skills/list), with each skill's files"
+
+    def run(self, repl: Repl, a: Args) -> None:
         _load_skills(repl)
         for e in repl.skills.values():
             fm = as_obj(e.get("frontmatter"))
@@ -268,23 +265,39 @@ def cmd_skills(repl: Repl, rest: str) -> None:
                 print(dim(f"      {sanitize(where)}  {human_size(size) if isinstance(size, int) else '?'}"))
         if not repl.skills:
             print(dim("No skills listed."))
-        return
-    if words[0] == "save":
-        _skill_save(repl, words[1:])
-        return
-    if len(words) != 2 or words[0] not in ("get", "read"):
-        raise UsageError
-    uri = words[1]
-    if words[0] == "get":
-        render_result(session.call("skills/get", {"uri": uri}))
-        return
-    result = session.call("resources/read", {"uri": uri})
-    render_result(result)
-    for content in result.get("contents", []):
-        data = _content_bytes(as_obj(content))
-        if data is not None and _check_skill_file(repl, uri, data):
-            print(dim("  size and digest verified"))
-    print_findings(session.findings.take_unshown())
+
+
+class SkillsGet(Command, parent=Skills, name="get", summary="(skills/get)"):
+    params = (Param("uri"),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        render_result(repl.session.call("skills/get", {"uri": a.text("uri")}))
+
+
+class SkillsRead(Command, parent=Skills, name="read", summary="read a skill file, checking its listed size and digest"):
+    params = (Param("uri"),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        uri = a.text("uri")
+        result = repl.session.call("resources/read", {"uri": uri})
+        render_result(result)
+        for content in result.get("contents", []):
+            data = _content_bytes(as_obj(content))
+            if data is not None and _check_skill_file(repl, uri, data):
+                print(dim("  size and digest verified"))
+        print_findings(repl.session.findings.take_unshown())
+
+
+class SkillsSave(Command, parent=Skills, name="save",
+                 summary="write every file of a skill under a new directory, or one file of it (a skill:// URI "
+                         "works too); <skill> is a name or path from /skills; files are checked against the "
+                         "listing and written even if they differ; -f replaces existing files, never writing "
+                         "through a symlink"):
+    flags = (FORCE,)
+    params = (Param("target", complete=Arg.SKILL, shown="<skill>[/<path>]"), Param("path", shown="<dir|file>"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _skill_save(repl, a.text("target"), a.path("path"), force=a.flag("force"))
 
 
 def _check_skill_file(repl: Repl, uri: str, data: bytes) -> bool | None:
@@ -322,18 +335,14 @@ def _read_skill_file(repl: Repl, uri: str) -> bytes:
     return data
 
 
-def _skill_save(repl: Repl, words: list[str]) -> None:
-    force, args = save_args(words)
-    if len(args) != 2:
-        raise UsageError
+def _skill_save(repl: Repl, target_name: str, path: Path, *, force: bool) -> None:
     if not repl.skills:
         with quiet_trace():
             _load_skills(repl)
-    target = resolve_skill(args[0], _skills(repl))
+    target = resolve_skill(target_name, _skills(repl))
     if isinstance(target, str):
         raise CommandError(sanitize(target))
     prov = Provenance(referrer_url=getattr(repl.session.transport, "url", None))
-    path = Path(args[1])
     # A mismatch is reported, not refused: the files are untrusted either way, and may be what is being debugged.
     if target.file_uri is not None:
         data = _read_skill_file(repl, target.file_uri)

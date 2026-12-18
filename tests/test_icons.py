@@ -220,7 +220,7 @@ class TestIconCommand:
         r = stdio_repl(SCENARIO)
         r.handle_line("/icon save 99 x.png")
         r.handle_line("/icon frob")
-        r.handle_line("/icon save 1 -f x.png")
+        r.handle_line("/icon save 1")
         out = capsys.readouterr().out
         assert "No icon 99" in out and out.count("Usage: /icon ") == 2
 

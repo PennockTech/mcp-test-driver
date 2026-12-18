@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..color import bold, dim
 from ..sanitize import safe_json
-from . import CommandError, UsageError, command, on_off
+from . import Args, Command, OnOffCommand, Param
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -28,85 +28,84 @@ def _status(repl: Repl) -> None:
         print(f"  {bold('per-request')}: {', '.join(flags)}")
 
 
-@command("/client", group="Client", summary="Show the capabilities and per-request options we send")
-def cmd_client(repl: Repl, rest: str) -> None:
-    _status(repl)
-
-
-@command(
-    "/elicitation",
-    group="Client",
-    summary="Answer server elicitation requests interactively",
-    usage="/elicitation                    show the client capabilities\n"
-          "/elicitation on [form|url|form,url]\n/elicitation off",
-    words=("on", "off"),
-)
-def cmd_elicitation(repl: Repl, rest: str) -> None:
-    from ..completion import suspend_completion
-    from ..interactive import ConsolePrompter
-
-    words = rest.split()
-    state = on_off(words[0] if words else "")
-    if state is None:
+class Client(Command, name="/client", group="Client",
+             summary="Show the capabilities and per-request options we send"):
+    def run(self, repl: Repl, a: Args) -> None:
         _status(repl)
-        return
-    if len(words) > (2 if state else 1):
-        raise UsageError
-    if not state:
-        repl.session.disable("elicitation/create")
-    else:
-        modes = frozenset((words[1] if len(words) > 1 else "form,url").split(","))
-        if not modes <= {"form", "url"}:
-            raise CommandError("Modes are form and/or url.")
-        repl.session.enable_elicitation(ConsolePrompter(suspend_completion), modes)
-    _status(repl)
-    print(dim(_REQUIRES_RECONNECT))
 
 
-@command(
-    "/sampling",
-    group="Client",
-    summary="Answer server sampling requests yourself (you play the LLM)",
-    usage="/sampling [on|off]    show the client capabilities, or turn sampling on or off",
-    words=("on", "off"),
-)
-def cmd_sampling(repl: Repl, rest: str) -> None:
-    from ..completion import suspend_completion
-    from ..interactive import ConsolePrompter
+class Elicitation(Command, name="/elicitation", group="Client",
+                  summary="Answer server elicitation requests interactively"):
+    own_usage = "show the client capabilities"
 
-    state = on_off(rest)
-    if state:
-        repl.session.enable_sampling(ConsolePrompter(suspend_completion))
-    elif state is False:
-        repl.session.disable("sampling/createMessage")
-    _status(repl)
-    if state is not None:
+    def run(self, repl: Repl, a: Args) -> None:
+        _status(repl)
+
+
+def _modes(word: str) -> frozenset[str]:
+    modes = frozenset(word.split(","))
+    if not modes <= {"form", "url"}:
+        raise ValueError("Modes are form and/or url.")
+    return modes
+
+
+class ElicitationOn(Command, parent=Elicitation, name="on", summary="answer elicitations in these modes"):
+    params = (Param("modes", convert=_modes, optional=True, shown="[form|url|form,url]"),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        from ..completion import suspend_completion
+        from ..interactive import ConsolePrompter
+
+        modes = a.value("modes")
+        repl.session.enable_elicitation(ConsolePrompter(suspend_completion),
+                                        modes if isinstance(modes, frozenset) else frozenset({"form", "url"}))
+        _status(repl)
         print(dim(_REQUIRES_RECONNECT))
 
 
-@command(
-    "/progress",
-    group="Client",
-    summary="Attach progress tokens to calls, so servers can report progress",
-    usage="/progress [on|off]    show whether progress tokens are sent, or turn them on or off",
-    words=("on", "off"),
-)
-def cmd_progress(repl: Repl, rest: str) -> None:
-    state = on_off(rest)
-    if state is not None:
-        repl.session.progress = state
-    print(dim(f"Progress tokens {'on' if repl.session.progress else 'off'}."))
+class ElicitationOff(Command, parent=Elicitation, name="off", summary="stop declaring elicitation"):
+    def run(self, repl: Repl, a: Args) -> None:
+        repl.session.disable("elicitation/create")
+        _status(repl)
+        print(dim(_REQUIRES_RECONNECT))
 
 
-@command(
-    "/otel",
-    group="Client",
-    summary="Send an OpenTelemetry traceparent with each request (printed, for correlation)",
-    usage="/otel [on|off]        show whether a traceparent is sent, or turn it on or off",
-    words=("on", "off"),
-)
-def cmd_otel(repl: Repl, rest: str) -> None:
-    state = on_off(rest)
-    if state is not None:
-        repl.session.otel = state
-    print(dim(f"traceparent {'on' if repl.session.otel else 'off'}."))
+class Sampling(OnOffCommand, name="/sampling", group="Client",
+               summary="Answer server sampling requests yourself (you play the LLM)"):
+    own_usage = "show the client capabilities, or turn sampling on or off"
+
+    def set(self, repl: Repl, on: bool) -> None:
+        from ..completion import suspend_completion
+        from ..interactive import ConsolePrompter
+
+        if on:
+            repl.session.enable_sampling(ConsolePrompter(suspend_completion))
+        else:
+            repl.session.disable("sampling/createMessage")
+
+    def show(self, repl: Repl, *, changed: bool) -> None:
+        _status(repl)
+        if changed:
+            print(dim(_REQUIRES_RECONNECT))
+
+
+class Progress(OnOffCommand, name="/progress", group="Client",
+               summary="Attach progress tokens to calls, so servers can report progress"):
+    own_usage = "show whether progress tokens are sent, or turn them on or off"
+
+    def set(self, repl: Repl, on: bool) -> None:
+        repl.session.progress = on
+
+    def show(self, repl: Repl, *, changed: bool) -> None:
+        print(dim(f"Progress tokens {'on' if repl.session.progress else 'off'}."))
+
+
+class Otel(OnOffCommand, name="/otel", group="Client",
+           summary="Send an OpenTelemetry traceparent with each request (printed, for correlation)"):
+    own_usage = "show whether a traceparent is sent, or turn it on or off"
+
+    def set(self, repl: Repl, on: bool) -> None:
+        repl.session.otel = on
+
+    def show(self, repl: Repl, *, changed: bool) -> None:
+        print(dim(f"traceparent {'on' if repl.session.otel else 'off'}."))

@@ -11,18 +11,18 @@ from ..color import bold, dim, yellow
 from ..diagnostics import print_findings
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
-from . import CommandError, UsageError, command
-from .saving import save_args, save_to_file
+from . import FORCE, Args, Command, CommandError, Param, positive_number
+from .saving import save_to_file
 
 if TYPE_CHECKING:
     from ..icons import IconRef
     from ..repl import Repl
 
 
-def _http_url(repl: Repl) -> str | None:
+def _http_url(repl: Repl) -> str:
     url = getattr(repl.session.transport, "url", None)
     if not url:
-        print(dim("This is an HTTP feature; the current transport is stdio."))
+        raise CommandError("This is an HTTP feature; the current transport is stdio.")
     return url
 
 
@@ -30,8 +30,6 @@ def auth_discover(repl: Repl) -> Any:
     from ..auth_diag import describe, discover
 
     url = _http_url(repl)
-    if url is None:
-        return None
     fetcher = repl.fetcher()
     disc = discover(url, repl.session.last_www_authenticate, repl.session.findings, fetcher,
                     protocol_version=repl.session.state.version)
@@ -49,8 +47,6 @@ def _oauth_client(repl: Repl, create: bool) -> Any:
     auth = getattr(transport, "auth", None)
     if auth is None and create:
         url = _http_url(repl)
-        if url is None:
-            return None
         auth = OAuthClient(url, OAuthOptions(), repl.session.findings,
                            fetcher=repl.fetcher(),
                            protocol_version=repl.session.state.version)
@@ -58,61 +54,86 @@ def _oauth_client(repl: Repl, create: bool) -> Any:
     return auth
 
 
-@command(
-    "/auth",
-    group="Auth",
-    summary="OAuth: discovery, login, status, refresh, logout",
-    usage=(
-        "/auth discover   show the protected-resource and authorization-server metadata chain\n"
-        "/auth login      log in now (authorization code + PKCE unless --auth-flow chose otherwise)\n"
-        "/auth status     who we are logged in as, scopes, expiry\n"
-        "/auth refresh    use the refresh token\n"
-        "/auth logout     forget tokens (and the cached copy)"
-    ),
-    words=("discover", "login", "status", "refresh", "logout"),
-)
-def cmd_auth(repl: Repl, rest: str) -> None:
-    from ..oauth import OAuthError
+class Auth(Command, name="/auth", group="Auth", summary="OAuth: discovery, login, status, refresh, logout"):
+    default = "status"
 
-    sub = rest.split()[0] if rest.split() else "status"
-    try:
-        if sub == "discover":
-            auth_discover(repl)
-        elif sub == "login":
-            auth = _oauth_client(repl, create=True)
-            if auth is not None:
-                tokens = auth.login(repl.session.last_www_authenticate)
-                setattr(repl.session.transport, "authorization", tokens.header())
-        elif sub in ("status", "refresh", "logout"):
-            auth = _oauth_client(repl, create=False)
-            if auth is None:
-                print(dim("OAuth is not in use; /auth login starts it."))
-                return
-            if sub == "refresh":
-                setattr(repl.session.transport, "authorization", auth.refresh().header())
-            elif sub == "logout":
-                auth.logout()
-                setattr(repl.session.transport, "authorization", None)
-                print(dim("Logged out."))
-                return
+
+class AuthCommand(Command):
+    """An /auth subcommand: an OAuth refusal is a command error, and findings show at once."""
+
+    def run(self, repl: Repl, a: Args) -> None:
+        from ..oauth import OAuthError
+
+        try:
+            self.auth(repl)
+        except OAuthError as e:
+            raise CommandError(f"OAuth: {sanitize(str(e))}") from e
+        finally:
+            print_findings(repl.session.findings.take_unshown())
+
+    def auth(self, repl: Repl) -> None:
+        raise NotImplementedError
+
+
+class AuthDiscover(AuthCommand, parent=Auth, name="discover",
+                   summary="show the protected-resource and authorization-server metadata chain"):
+    def auth(self, repl: Repl) -> None:
+        auth_discover(repl)
+
+
+class AuthLogin(AuthCommand, parent=Auth, name="login",
+                summary="log in now (authorization code + PKCE unless --auth-flow chose otherwise)"):
+    def auth(self, repl: Repl) -> None:
+        auth = _oauth_client(repl, create=True)
+        tokens = auth.login(repl.session.last_www_authenticate)
+        setattr(repl.session.transport, "authorization", tokens.header())
+
+
+def _in_use(repl: Repl) -> Any:
+    auth = _oauth_client(repl, create=False)
+    if auth is None:
+        print(dim("OAuth is not in use; /auth login starts it."))
+    return auth
+
+
+class AuthStatus(AuthCommand, parent=Auth, name="status", summary="who we are logged in as, scopes, expiry"):
+    def auth(self, repl: Repl) -> None:
+        auth = _in_use(repl)
+        for line in auth.status_lines() if auth is not None else []:
+            print(f"  {line}")
+
+
+class AuthRefresh(AuthCommand, parent=Auth, name="refresh", summary="use the refresh token"):
+    def auth(self, repl: Repl) -> None:
+        auth = _in_use(repl)
+        if auth is not None:
+            setattr(repl.session.transport, "authorization", auth.refresh().header())
             for line in auth.status_lines():
                 print(f"  {line}")
-        else:
-            raise UsageError(f"Unknown /auth subcommand {sanitize(sub)!r}")
-    except OAuthError as e:
-        raise CommandError(f"OAuth: {sanitize(str(e))}") from e
-    print_findings(repl.session.findings.take_unshown())
 
 
-@command("/server-card", group="Diagnostics",
-         summary="Fetch and check the Server Card and AI Catalog (SEP-2127), and compare with the live server",
-         usage="/server-card [mcp-url]   default: the connected endpoint")
-def cmd_server_card(repl: Repl, rest: str) -> None:
+class AuthLogout(AuthCommand, parent=Auth, name="logout", summary="forget tokens (and the cached copy)"):
+    def auth(self, repl: Repl) -> None:
+        auth = _in_use(repl)
+        if auth is not None:
+            auth.logout()
+            setattr(repl.session.transport, "authorization", None)
+            print(dim("Logged out."))
+
+
+class ServerCard(Command, name="/server-card", group="Diagnostics",
+                 summary="Fetch and check the Server Card and AI Catalog (SEP-2127), and compare with the live "
+                         "server"):
+    params = (Param("mcp-url", optional=True),)
+    own_usage = "default: the connected endpoint"
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _server_card(repl, a.opt_text("mcp-url") or _http_url(repl))
+
+
+def _server_card(repl: Repl, url: str) -> None:
     from ..cards import Live, report
 
-    url = rest.strip() or _http_url(repl)
-    if not url:
-        return
     live = None
     state, transport = repl.session.state, repl.session.transport
     # The live server is compared only when the card is about the endpoint we are connected to.
@@ -165,30 +186,33 @@ def _bytes_are(data: bytes) -> str:
     return f", {kind}" + (f" {dims[0]}x{dims[1]}" if dims else "")
 
 
-@command("/icon", group="Diagnostics",
-         summary="List the server's icons, or save one to a file (icons are never displayed)",
-         usage="/icon                    list icons from serverInfo, tools, resources, prompts and\n"
-               "                         the last /server-card\n"
-               "/icon save [-f] <n> <file>   write icon n to a new file; http(s) icons are\n"
-               "                         fetched only from the origin that named them;\n"
-               "                         -f replaces an existing file, never writing through a symlink",
-         words=("save",))
-def cmd_icon(repl: Repl, rest: str) -> None:
-    from .. import icons
-    from ..provenance import Provenance
+class Icon(Command, name="/icon", group="Diagnostics",
+           summary="List the server's icons, or save one to a file (icons are never displayed)"):
+    own_usage = "list icons from serverInfo, tools, resources, prompts and the last /server-card"
 
-    words = rest.split()
-    refs = _icon_refs(repl)
-    if not words:
+    def run(self, repl: Repl, a: Args) -> None:
+        refs = _icon_refs(repl)
         if not refs:
             print(dim("No icons declared.  A Server Card's icons are listed after /server-card."))
         for n, ref in enumerate(refs, 1):
             print(_icon_line(n, ref))
-        return
-    force, args = save_args(words[1:])
-    if words[0] != "save" or len(args) != 2 or not args[0].isdigit():
-        raise UsageError
-    n, path = int(args[0]), Path(args[1])
+
+
+class IconSave(Command, parent=Icon, name="save",
+               summary="write icon n to a new file; http(s) icons are fetched only from the origin that named "
+                       "them; -f replaces an existing file, never writing through a symlink"):
+    flags = (FORCE,)
+    params = (Param("n", convert=positive_number), Param("file"))
+
+    def run(self, repl: Repl, a: Args) -> None:
+        _save_icon(repl, a.number("n"), a.path("file"), force=a.flag("force"))
+
+
+def _save_icon(repl: Repl, n: int, path: Path, *, force: bool) -> None:
+    from .. import icons
+    from ..provenance import Provenance
+
+    refs = _icon_refs(repl)
     if not 1 <= n <= len(refs):
         raise CommandError(f"No icon {n}; /icon lists {len(refs)}.")
     ref = refs[n - 1]

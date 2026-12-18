@@ -458,7 +458,7 @@ class TestCommands:
         r.handle_line("/reconnect resolve")
         assert not r.net.pins.items() and "Forgot pinned DNS answers" in capsys.readouterr().out
         r.handle_line("/reconnect sideways")
-        assert "Unknown /reconnect option" in capsys.readouterr().out
+        assert "Unknown /reconnect subcommand 'sideways'" in capsys.readouterr().out
 
 
 class TestCmdHelp:

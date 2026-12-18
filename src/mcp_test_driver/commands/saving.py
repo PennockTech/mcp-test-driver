@@ -21,13 +21,6 @@ def quiet_trace() -> AbstractContextManager[None]:
     return trace_truncated(SAVE_TRACE_LIMIT)
 
 
-def save_args(words: list[str]) -> tuple[bool, list[str]]:
-    """Split a save subcommand's arguments into the -f flag and the rest; -f only comes first."""
-    if words[:1] == ["-f"]:
-        return True, words[1:]
-    return False, words
-
-
 def save_to_file(path: Path, data: bytes, prov: Provenance, *, force: bool, dir_fd: int | None = None,
                  name: str | None = None) -> None:
     """Write server content for a save subcommand, raising CommandError to say why not.

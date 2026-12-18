@@ -196,7 +196,7 @@ def _pool(arg: commands.Arg, state: CompletionState) -> Collection[str]:
             return []
 
 
-def _arg_matches(cmd: commands.Command, state: CompletionState, text: str) -> list[str]:
+def _arg_matches(cmd: type[commands.Command], state: CompletionState, text: str) -> list[str]:
     matches = sorted(m for m in {*_pool(cmd.arg, state), *cmd.words} if m.startswith(text))
     if len(matches) == 1 and (then := cmd.word_args.get(matches[0])):
         # `/app sav<Tab>` with one app goes straight to `/app save that_app `.  The
@@ -207,7 +207,7 @@ def _arg_matches(cmd: commands.Command, state: CompletionState, text: str) -> li
     return matches
 
 
-def _word_arg_matches(cmd: commands.Command, state: CompletionState, args: list[str], text: str) -> list[str]:
+def _word_arg_matches(cmd: type[commands.Command], state: CompletionState, args: list[str], text: str) -> list[str]:
     """Complete the argument after a subcommand word, skipping its -flags."""
     then = cmd.word_args.get(args[0])
     if then is None or any(not a.startswith("-") for a in args[1:]):

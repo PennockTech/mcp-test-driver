@@ -126,7 +126,7 @@ class SessionCache:
         return items
 
 
-def usage_text(cmd: commands.Command | None) -> str:
+def usage_text(cmd: type[commands.Command] | None) -> str:
     lines = cmd.usage.splitlines() if cmd is not None else []
     return "\n".join(["Usage: " + (lines[0] if lines else "")] + ["       " + line for line in lines[1:]])
 
@@ -224,13 +224,13 @@ class Repl:
             if word.startswith(commands.BUILTIN_PREFIX):
                 if cmd is None:
                     raise commands.CommandError(f"Unknown command: {sanitize(word)}\n" + dim('Type "/help" for usage.'))
-                return cmd.func(self, rest) is not False
+                return cmd.dispatch(self, rest) is not False
             self.invoke_tool(word, rest)
         except commands.UsageError as e:
             self.failures += 1
             if str(e):
                 print(red(str(e)))
-            print(red(usage_text(cmd)))
+            print(red(usage_text(e.command or cmd)))
         except commands.CommandError as e:
             self.failures += 1
             print(red(str(e)))
