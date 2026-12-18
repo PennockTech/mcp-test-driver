@@ -55,6 +55,7 @@ class Block:
     note: str = ""  # why there is no data
     annotations: dict[str, Any] = field(default_factory=dict)
     file: str = ""  # the name it gets in a directory or zip
+    raw: object = None  # the block, resource contents or structuredContent as the server sent it
 
 
 def _decode(b64: object) -> tuple[bytes | None, str]:
@@ -76,7 +77,7 @@ def _str(value: object) -> str | None:
 
 def _from_contents(n: int, res: object) -> Block:
     res = res if isinstance(res, dict) else {}
-    b = Block(n, "resource", _str(res.get("mimeType")), _str(res.get("uri")), None)
+    b = Block(n, "resource", _str(res.get("mimeType")), _str(res.get("uri")), None, raw=res)
     if isinstance(res.get("text"), str):
         b.data = _text(res["text"])
     elif "blob" in res:
@@ -88,13 +89,13 @@ def _from_contents(n: int, res: object) -> Block:
 
 def _from_block(n: int, block: object) -> Block:
     if not isinstance(block, dict):
-        return Block(n, "?", None, None, None, "not an object")
+        return Block(n, "?", None, None, None, "not an object", raw=block)
     kind = _str(block.get("type")) or "?"
     ann = block.get("annotations")
     if kind == "resource":
         b = _from_contents(n, block.get("resource"))
     else:
-        b = Block(n, kind, _str(block.get("mimeType")), _str(block.get("uri")), None)
+        b = Block(n, kind, _str(block.get("mimeType")), _str(block.get("uri")), None, raw=block)
         if kind == "text" and isinstance(block.get("text"), str):
             b.data = _text(block["text"])
         elif kind in ("image", "audio"):
@@ -104,6 +105,7 @@ def _from_block(n: int, block: object) -> Block:
         else:
             b.note = "no content to save"
     b.annotations = ann if isinstance(ann, dict) else {}
+    b.raw = block
     return b
 
 
@@ -122,7 +124,8 @@ def blocks_of(result: object) -> list[Block]:
         out.append(_from_contents(len(out) + 1, c))
     if "structuredContent" in result:
         data = json.dumps(result["structuredContent"], indent=2, ensure_ascii=False).encode() + b"\n"
-        out.append(Block(len(out) + 1, "structured", "application/json", None, data))
+        out.append(Block(len(out) + 1, "structured", "application/json", None, data,
+                         raw=result["structuredContent"]))
     _name_all(out)
     return out
 

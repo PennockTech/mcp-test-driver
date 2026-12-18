@@ -228,6 +228,14 @@ class TestCommands:
         r.handle_line("/result list")
         out = capsys.readouterr().out
         assert "→ 02-image.png" in out and "→ page.html" in out and "file:///elsewhere" in out
+        r.handle_line("/result show")
+        out = capsys.readouterr().out
+        assert "hi" in out and "[image image/png" in out and "[link]" in out
+        r.handle_line("/result show 3")
+        out = capsys.readouterr().out
+        assert "ui://app/page.html" in out and "hi" not in out
+        r.handle_line("/result show 7")
+        assert "has 5" in capsys.readouterr().out
         r.handle_line(f"/result save 2 {tmp_path / 'i.png'}")
         assert (tmp_path / "i.png").read_bytes() == png
         r.handle_line(f"/result save 5 {tmp_path / 'link'}")
@@ -255,6 +263,20 @@ class TestCommands:
         r.handle_line("/help")
         out = capsys.readouterr().out
         assert "/result" in out and "/last" not in out
+
+    def test_result_show_read_and_structured(self, make_repl: ReplFactory,
+                                             capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"resource_contents": {"file:///a": [{"uri": "file:///a", "text": '{"k": [1, 2]}'}]},
+                       "tool_scripts": {"echo": [{"reply": {"content": [], "structuredContent": {"n": 1}}}]}})
+        r.handle_line("/read file:///a")
+        capsys.readouterr()
+        r.handle_line("/result show 1")
+        out = capsys.readouterr().out
+        assert "file:///a" in out and '"k": [' in out  # JSON text is pretty-printed, as when first shown
+        r.handle_line("echo")
+        capsys.readouterr()
+        r.handle_line("/result show 1")
+        assert '"n": 1' in capsys.readouterr().out
 
     def test_send_and_notify(self, make_repl: ReplFactory, log_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()

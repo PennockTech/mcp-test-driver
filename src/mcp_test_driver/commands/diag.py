@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim, green, red, yellow
+from ..messages import as_obj
 from ..provenance import Provenance, save_new_file
-from ..render import human_size
+from ..render import human_size, render_block, render_resource_contents, render_response
 from ..results import MANIFEST, Block, blocks_of, manifest, zip_of
 from ..sanitize import safe_json, sanitize
 from ..skillfiles import open_tree
@@ -64,11 +65,12 @@ def cmd_findings(repl: Repl, rest: str) -> None:
     summary="Show the last response as raw JSON, list its parts, or save them",
     usage="/result                 the last response as raw JSON\n"
           "/result list            its content blocks, numbered, with the file name each gets\n"
+          "/result show [<n>]      show the response again as it was first shown, or only block n\n"
           "/result save [-f] <n> <file>     write block n: text as UTF-8, data decoded\n"
           "/result save all:dir <dir>       write every block, and manifest.json, into a new directory\n"
           "/result save [-f] all:zip <file> the same, as a zip file\n"
           "                         -f replaces an existing file, never writing through a symlink",
-    words=("list", "save"),
+    words=("list", "save", "show"),
 )
 def cmd_result(repl: Repl, rest: str) -> None:
     words = rest.split()
@@ -82,9 +84,12 @@ def cmd_result(repl: Repl, rest: str) -> None:
     if words == ["list"]:
         _list_blocks(blocks)
         return
+    if words[0] == "show" and len(words) <= 2:
+        _show(repl.last_response, blocks, words[1:])
+        return
     force, args = save_args(words[1:])
     if words[0] != "save" or len(args) != 2:
-        print(red("Usage: /result [list] | /result save [-f] <n|all:dir|all:zip> <path>"))
+        print(red("Usage: /result [list] | /result show [<n>] | /result save [-f] <n|all:dir|all:zip> <path>"))
         return
     if not blocks:
         print(red("The last response has no content to save."))
@@ -105,6 +110,22 @@ def cmd_result(repl: Repl, rest: str) -> None:
             print(dim(f"Wrote block {b.number} ({len(b.data)} bytes) to {path}.  It is server-supplied content."))
     else:
         print(red(f"No block {sanitize(what)!r}: the last response has blocks 1 to {len(blocks)} (/result list)."))
+
+
+def _show(response: dict[str, Any], blocks: list[Block], args: list[str]) -> None:
+    if not args:
+        render_response(response)
+        return
+    if not (args[0].isdigit() and 1 <= int(args[0]) <= len(blocks)):
+        print(red(f"No block {sanitize(args[0])!r}: the last response has {len(blocks)} (/result list)."))
+        return
+    b = blocks[int(args[0]) - 1]
+    if b.kind == "structured":
+        print(safe_json(b.raw))
+    elif b.kind == "resource" and isinstance(b.raw, dict) and "type" not in b.raw:
+        render_resource_contents(b.raw)  # from a read's contents, not wrapped in a block
+    else:
+        render_block(b.raw, is_error=as_obj(response.get("result")).get("isError") is True)
 
 
 def _prov(repl: Repl) -> Provenance:

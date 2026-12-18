@@ -155,7 +155,8 @@ negotiated revision.  `/raw` sends text exactly as typed, valid or not.
 `/meta` and `/header` set `_meta` fields and HTTP headers that stay on
 every request.  `/result` shows the last response as raw JSON, and
 `/result list` numbers its content blocks (text, images, audio,
-embedded resources, `structuredContent`).  `/result save <n> <file>`
+embedded resources, `structuredContent`); `/result show` shows it again
+as it was first shown, and `/result show <n>` only block n.  `/result save <n> <file>`
 writes one block's bytes; `all:dir <dir>` writes them all, with a
 `manifest.json`, into a new directory, and `all:zip <file>` into a zip.
 Inside those, a block keeps the last segment of its URI as its name when
