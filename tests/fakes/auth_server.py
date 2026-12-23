@@ -14,6 +14,7 @@ Enabled by the scenario key "oauth" (a dict; all keys optional):
     no_resource_metadata  send a bare "Bearer" challenge
     tool_scopes        {tool: scope} the tool needs (403 insufficient_scope)
     prm_override / as_override   dicts merged into the metadata
+    reject_tokens      issue tokens, then answer 401 to every request using one
     deny               the user declines at /authorize
 """
 
@@ -92,7 +93,7 @@ class FakeAuth:
         """None if the request is authorized, else (status, WWW-Authenticate)."""
         auth = headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else None
-        if token not in self.tokens:
+        if token not in self.tokens or self.cfg.get("reject_tokens"):
             return 401, self.challenge()
         if isinstance(body, dict) and body.get("method") == "tools/call":
             need = self.cfg.get("tool_scopes", {}).get((body.get("params") or {}).get("name"))

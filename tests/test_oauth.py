@@ -23,6 +23,7 @@ from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.repl import Repl
 from mcp_test_driver.tokencache import DirCache, FileCache
 from mcp_test_driver.transport import AuthRequiredError, HttpTransport
+from mcp_test_driver.transport.http_sse import HttpSseTransport
 from tests.conftest import SAMPLE_TOOLS
 
 
@@ -35,8 +36,8 @@ def browser(url: str) -> None:
         pool.request("GET", loc)
 
 
-def _session(srv, **opts: Any) -> tuple[McpSession, OAuthClient]:  # noqa: ANN001
-    t = HttpTransport(srv.url, timeout=10)
+def _session(srv, cls: type[HttpTransport] = HttpTransport, **opts: Any) -> tuple[McpSession, OAuthClient]:  # noqa: ANN001
+    t = cls(srv.url, timeout=10)
     t.trace = False
     s = McpSession(t)
     client = OAuthClient(srv.url, OAuthOptions(callback_port=0, **opts), s.findings, open_url=browser)
@@ -125,6 +126,37 @@ class TestAuthorizationCode:
         s.list_tools()
         grants = [t["grant_type"] for t in _log(srv, "token")]
         assert grants == ["authorization_code", "refresh_token"]
+        s.transport.close()
+
+
+    def test_revoked_refresh_token_means_a_new_login(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+        s, client = _session(srv)
+        connect(s, ConnectOptions(era="handshake"))
+        assert client.tokens is not None
+        client.tokens.expires_at = time.time() - 1
+        srv.auth.tokens.clear()
+        srv.auth.refresh.clear()
+        assert s.list_tools()
+        assert len(_log(srv, "authorize")) == 2
+        s.transport.close()
+
+    def test_server_rejecting_every_token_is_given_up_on(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({**SCEN, "oauth": {"cimd": True, "reject_tokens": True}})
+        s, _ = _session(srv)
+        with pytest.raises(AuthRequiredError):
+            connect(s, ConnectOptions(era="handshake"))
+        assert "auth-retry-limit" in _codes(s)
+        s.transport.close()
+
+    @pytest.mark.parametrize("cls", [HttpTransport, HttpSseTransport])
+    def test_http_sse_server(self, fake_http, cls: type[HttpTransport]) -> None:  # noqa: ANN001
+        """Both the fallback from Streamable HTTP and --transport sse log in."""
+        srv = fake_http({**SCEN, "versions": ["2024-11-05"], "http_sse": True, "oauth": {"cimd": True}})
+        s, _ = _session(srv, cls)
+        connect(s, ConnectOptions())
+        assert s.transport.kind == "sse" and s.list_tools()
+        assert len(_log(srv, "authorize")) == 1
         s.transport.close()
 
 
