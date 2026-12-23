@@ -42,6 +42,8 @@ src/mcp_test_driver/
   auth_diag.py   OAuth discovery (PRM, AS metadata) and its checks
   oauth.py       OAuth client: PKCE, CIMD/DCR, refresh, step-up
   tokencache.py  the opt-in refresh-token cache and the config that turns it on
+  config.py      REPL settings from the same files: defaults and [server."URL"] / [server.stdio] blocks
+  history.py     the opt-in history file of typed lines, one per server, kept private
   parse.py       key=value argument parsing for the REPL
   color.py       ANSI colour helpers
 tests/           one test file per module; fakes/ and integration/ (see tests/AGENTS.md)

@@ -54,6 +54,8 @@ FORMAT_VERSION = 1
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off", ""})
 _KEYS = {"oauth": frozenset({"token_cache"}), "config": frozenset({"project_files"})}
+# Read and checked by config.py, so skipped here.
+REPL_SETTINGS = frozenset({"hints", "result_value", "history", "server"})
 
 
 class CacheConfigError(ValueError):
@@ -113,6 +115,8 @@ def read_config(path: Path, *, user: bool) -> dict[str, dict[str, bool]]:
         raise CacheConfigError(f"{path}: {e}") from e
     out: dict[str, dict[str, bool]] = {}
     for name, table in data.items():
+        if name in REPL_SETTINGS:
+            continue
         if name not in _KEYS or (name == "config" and not user):
             # Only the user's own file may decide whether project files count.
             where = "only in the user config file" if name == "config" else "unknown"

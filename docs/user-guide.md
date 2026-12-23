@@ -61,6 +61,39 @@ is.  `|!` instead of `|` gives a pager the terminal (`$ |! less -R`,
 `/result show` can be piped too; `/result show $3 2 | file -` sends block
 2's octets.  Ctrl-Z and `fg` stop and resume the pager with the REPL.
 
+### Settings per server
+
+The config files that turn on the token cache (see "Staying logged in
+between runs") also hold settings for the prompt, and blocks that change
+them for some servers:
+
+```toml
+hints = true                  # the line after each result
+result_value = "json"         # or "envelope": $ is the whole result
+
+[history]
+enabled = true                # keep typed lines between runs
+size = 2000
+
+[server."https://*.mcp.example.org/"]
+result_value = "envelope"
+history.shared = "example"    # these servers share one history
+
+[server.stdio]                # every stdio server
+hints = false
+```
+
+A URL block applies when the scheme and host match (`*` is one or more
+whole labels), its port if it names one, and its path as a prefix.  A
+later block, or one in a nearer file, wins.  Every block is checked even
+when it does not apply, and a bad value stops the run.
+
+The history file keeps what you type, one file per server, under
+`~/.local/state/mcp-test-driver/history/` (or `$XDG_STATE_HOME`),
+readable only by you; Up then recalls last time's calls.  Start a line
+with a space to keep it out, as you would a token.  `--history-file FILE`
+uses that file for one run, and `--no-history` keeps nothing.
+
 ## Protocol eras and revisions
 
 MCP has two eras: the `initialize` handshake (2024-11-05 to 2025-11-25)

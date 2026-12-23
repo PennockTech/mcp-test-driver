@@ -116,6 +116,11 @@ class StdioTransport:
         return None
 
     @property
+    def command(self) -> tuple[str, ...]:
+        """The command line that starts the server.  Its arguments may hold a token: never print it."""
+        return tuple(self._command)
+
+    @property
     def pid(self) -> int | None:
         return self._proc.pid if self._proc else None
 

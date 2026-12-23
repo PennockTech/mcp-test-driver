@@ -24,6 +24,7 @@ Assume the server is hostile.  Tests for these defences are in
 | Clobbering a file, or writing through a symlink | Saved files are created with `O_EXCL` and `O_NOFOLLOW`; `-f` writes a new file and renames it over the old | `provenance.py` |
 | Escapes reaching the terminal through an outside command (`$x \| jq -r .name`) | The command's stderr is always captured and sanitized; its stdout too, except after `\|!`, which the user chose for a pager | `pipes.py` |
 | Shadowing a `$` reference with a tool named `$x` | A leading `$` is stripped from tool names, as `/` is | `commands/base.py` |
+| Secrets typed at the prompt kept on disk | The history file is off unless asked for, 0600 in a 0700 directory, refused if a symlink, open to others or someone else's; a line typed with a leading space is not kept; `--exec` lines never are; its name drops userinfo, query and fragment | `history.py` |
 | Path traversal through server-named files | `/skills save` takes each file's path only from under the skill's root, refuses empty, `.`, `..` and encoded-separator segments, and writes through directory fds opened with `O_NOFOLLOW` | `skillfiles.py` |
 
 ## Displaying server text

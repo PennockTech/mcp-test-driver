@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import tracelog, versions
+from .config import Settings
 from .net import NetConfig
 
 if TYPE_CHECKING:
     from .protocol import McpSession
     from .repl import Repl
+    from .history import HistoryFile
     from .tokencache import TokenCache
     from .transport import AuthRequiredError, Transport
 
@@ -114,6 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "newest message of 1%% of this or more is kept whole")
     g.add_argument("-q", "--quiet", action="store_true",
                    help="skip the start-up connection report")
+    g.add_argument("--history-file", type=Path, metavar="FILE",
+                   help="keep the lines typed at the prompt in FILE between runs (mode 0600); "
+                        "[history] enabled in config.toml keeps one file per server")
+    g.add_argument("--no-history", action="store_true",
+                   help="keep no history file, whatever the config files say")
 
     g = p.add_argument_group("protocol")
     g.add_argument("--protocol-version", metavar="REV",
@@ -274,6 +281,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(2 if (args.check or args.probe or args.probe_versions) else 1)
     holder: list[Transport] = [transport]
     try:
+        args.settings = load_settings(transport, args)
         run_session(transport, args, holder)
     except KeyboardInterrupt:
         print()
@@ -281,6 +289,33 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         for t in holder:
             t.close()
+
+
+def load_settings(transport: Transport, args: argparse.Namespace) -> Settings:
+    """The REPL settings for this server from the config files (decision 0025); exits on a bad file."""
+    from .config import ConfigError, load
+
+    try:
+        return load(transport.url, stdio=transport.kind == "stdio")
+    except ConfigError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2 if (args.check or args.probe or args.probe_versions) else 1)
+
+
+def history_file(transport: Transport, args: argparse.Namespace, settings: Settings) -> HistoryFile | None:
+    """The history file the prompt reads and writes, or None: off unless asked for."""
+    from .history import HistoryFile, path_for
+
+    if args.no_history:
+        return None
+    if args.history_file is not None:
+        return HistoryFile(args.history_file.expanduser(), settings.history_size)
+    if not settings.history:
+        return None
+    from .transport import StdioTransport
+
+    command = transport.command if isinstance(transport, StdioTransport) else ()
+    return HistoryFile(path_for(transport.url, command, settings.history_shared), settings.history_size)
 
 
 def discover_path(args: argparse.Namespace) -> bool:
@@ -443,7 +478,9 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
     # What discovery read stands in for a first /server-card, so nothing asks for it again.
     repl.server_card = getattr(args, "card_report", None)
     repl.prefer_ai_catalog = args.prefer_ai_catalog
-    repl.hints = not args.quiet
+    settings: Settings = getattr(args, "settings", None) or Settings()
+    repl.hints = settings.hints and not args.quiet
+    repl.values.results.mode = settings.result_value
     if batch:
         sys.exit(run_batch(session, repl, args))
     if args.conformance_client:
@@ -462,6 +499,7 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
             if not keep_going:
                 break
         sys.exit(1 if repl.failures else 0)
+    repl.history = history_file(session.transport, args, settings)
     repl.run()
 
 

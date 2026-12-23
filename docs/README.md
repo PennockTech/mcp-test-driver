@@ -44,6 +44,7 @@ new decision supersedes one.
 | [0022](decisions/0022-bare-host-discovery.md) | A URL with no path moves to an endpoint its Server Cards name only on the same origin and only when one server is named; several are listed, never guessed. |
 | [0023](decisions/0023-look-everywhere-use-one.md) | Every way to find a card is looked at and reported, draft ones labelled draft and never more than notes; precedence, MCP's own first unless `--prefer-ai-catalog`, only picks the one used. |
 | [0024](decisions/0024-result-values-and-variables.md) | Every shown response is a numbered result; `$` references (`$`, `$3`, `$-1`, `$name`, `$MCP.*`) name results and the JSON inside them; `:raw` and `:keys` are modifiers, never keys; `$MCP` is read-only. |
+| [0025](decisions/0025-per-server-settings-and-history.md) | REPL settings (`hints`, `result_value`, history) can be set per server in `[server."URL"]` and `[server.stdio]` blocks; the history file is opt-in, per server or shared by name, 0600, and skips lines typed with a leading space. |
 
 Record a new decision when a change sets a rule that later work must
 respect, or reverses one above: copy

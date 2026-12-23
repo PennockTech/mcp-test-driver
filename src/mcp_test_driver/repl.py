@@ -33,6 +33,7 @@ from .versions import Feature
 
 if TYPE_CHECKING:
     from .cards import CardReport
+    from .history import HistoryFile
     from .protocol import McpSession
 
 # Lists the REPL caches: kind → (method, result key, capability that advertises it).
@@ -184,6 +185,8 @@ class Repl:
         # The line after each result; only at an interactive prompt (see run()).
         self.hints = True
         self.interactive = False
+        # The opt-in history file (decision 0025), read and written only by run().
+        self.history: HistoryFile | None = None
         from .completion import set_value_source
         from .values import completions
 
@@ -231,15 +234,25 @@ class Repl:
         self.interactive = True
         self.banner()
         setup_readline(self.cache.completion)
-        while True:
-            self.before_prompt()
-            try:
-                line = read_line("mcp> ", partial(resume_line, self.session)).lstrip()
-            except (EOFError, KeyboardInterrupt):
-                print()
-                break
-            if line and not self.handle_line(line):
-                break
+        keeping = self.history is not None and self.history.load()
+        try:
+            while True:
+                self.before_prompt()
+                try:
+                    typed = read_line("mcp> ", partial(resume_line, self.session))
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    break
+                if keeping and typed[:1].isspace():
+                    from .history import forget_last
+
+                    forget_last()  # a leading space keeps a line out of the history file
+                line = typed.lstrip()
+                if line and not self.handle_line(line):
+                    break
+        finally:
+            if keeping and self.history is not None:
+                self.history.save()
 
     def before_prompt(self) -> None:
         """Show what arrived while idle, refresh stale lists, report findings."""
