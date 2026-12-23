@@ -227,7 +227,7 @@ return unsolicited task handles.
 | Skills extension (SEP-2640) | Final | `skills/list`, `skills/get`, `skill://` resources with digests.  Driver: `/skills`, digest-checked reads |
 | OAuth client credentials (SEP-1046, ext-auth) | Final | Driver: `--auth-flow client-credentials`.  Also in ext-auth (not implemented): enterprise-managed authorization (SEP-990), DPoP, WIF |
 | Server Cards (SEP-2127) | Final SEP; Beta in the extensions overview | `<mcp-url>/server-card`; AI Catalog at `/.well-known/ai-catalog.json`. **No official `/.well-known/mcp`.**  `supportedProtocolVersions` is per remote.  Driver: `--server-card` (HTTP GETs only: no MCP session, no login) and `/server-card`: schema, media type, CORS, caching and `304`, published secrets, catalog entries; compared with the live server when connected.  A URL with no path connects to the one same-origin endpoint its cards name (decision 0022) |
-| AI Catalog links and nesting ([ai-catalog](https://github.com/Agent-Card/ai-catalog) v0.9) | **Draft, not MCP**: a release candidate MCP has not adopted | `Link` header or HTML `<link>` with `rel="ai-catalog"`; catalogs nested in catalogs.  Driver: always looked at with the locations above and reported as draft, but used only when those name no endpoint (decision 0023) |
+| AI Catalog links and nesting ([ai-catalog](https://github.com/Agent-Card/ai-catalog) v0.9) | **Draft, not MCP**: a release candidate MCP has not adopted | `Link` header or HTML `<link>` with `rel="ai-catalog"`; catalogs nested in catalogs.  Driver: always looked at with the locations above and reported as draft, but used only when those name no endpoint, unless `--prefer-ai-catalog` is given (decision 0023) |
 
 ## Conformance suite
 

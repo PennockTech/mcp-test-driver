@@ -41,6 +41,9 @@ mcp-test-driver my-server --stdio
 # HTTP: a URL
 mcp-test-driver https://unicode.mcp.pennock.tech/mcp
 
+# HTTP without the path: the endpoint is looked up in the site's Server Cards
+mcp-test-driver https://unicode.mcp.pennock.tech
+
 # a token from the environment, kept out of argv
 TOKEN=... mcp-test-driver --bearer-env TOKEN https://example.com/mcp
 ```

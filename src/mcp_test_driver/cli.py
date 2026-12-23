@@ -102,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--trace", dest="trace", action="store_true", default=True,
                    help="show JSON-RPC traffic (default)")
     g.add_argument("--no-trace", dest="trace", action="store_false",
-                   help="hide JSON-RPC traffic at start-up (toggle with /trace)")
+                   help="hide JSON-RPC traffic at start-up (/trace on shows it)")
     g.add_argument("--trace-limit", type=int, default=DEFAULT_TRACE_LIMIT, metavar="OCTETS",
                    help="cut each traced message past this many octets; 0 shows it whole "
                         "(default %(default)s; change with /trace limit)")
