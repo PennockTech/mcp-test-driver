@@ -54,7 +54,8 @@ task conformance        # the official client scenarios; needs node and network
 
 ## Tagging
 
-On an up-to-date, clean `main`:
+On a clean `main` that matches its upstream, with nothing unpushed (the task
+refuses otherwise, because CI would never run on those commits):
 
 ```sh
 task release:commits-and-tag                    # or VERSION_OVERRIDE=vX.Y.Z task ...
