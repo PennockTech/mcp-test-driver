@@ -24,8 +24,9 @@ from .parse import parse_args
 from .protocol import McpError, RequestCancelled
 from .render import render_error, render_response
 from .report import resume_line
-from .sanitize import sanitize
+from .sanitize import safe_json, sanitize
 from .tracelog import HISTORY
+from .values import RefError, Result, Values
 from .transport import AuthRequiredError, SessionExpiredError, TransportError
 from .transport.params import param_headers
 from .versions import Feature
@@ -138,6 +139,27 @@ class SessionCache:
         return items
 
 
+def resolve_ref(repl: Repl, text: str | Any) -> Any:
+    from .values import resolve
+
+    return resolve(repl, text)
+
+
+def show_node(repl: Repl, node: Any) -> None:
+    """Print what a reference names: JSON for a value, a listing for $MCP and $MCP.RESULTS."""
+    from .values import ResultsNode, Tree, plain, results_listing
+
+    if isinstance(node, ResultsNode):
+        for row in results_listing(repl):
+            print(f"  ${row['number']:<5} {row['summary']}")
+        return
+    if isinstance(node, Tree):
+        for key, desc in plain(node).items():
+            print(f"  {node.name}.{key:<10} {dim(desc)}")
+        return
+    print(safe_json(plain(node)))
+
+
 def usage_text(cmd: type[commands.Command] | None) -> str:
     lines = cmd.usage.splitlines() if cmd is not None else []
     return "\n".join(["Usage: " + (lines[0] if lines else "")] + ["       " + line for line in lines[1:]])
@@ -157,6 +179,15 @@ class Repl:
         self.cache = cache if cache is not None else SessionCache.build(session)
         self.trace_enabled = session.transport.trace
         self.last_response: dict[str, Any] | None = None
+        # Every response shown is a numbered result; variables name them (decision 0024).
+        self.values = Values()
+        # The line after each result; only at an interactive prompt (see run()).
+        self.hints = True
+        self.interactive = False
+        from .completion import set_value_source
+        from .values import completions
+
+        set_value_source(partial(completions, self))
         self.last_probe: list[Any] = []
         # Tool calls returning a task handle are followed to the result.
         self.follow_tasks = True
@@ -197,6 +228,7 @@ class Repl:
         print()
 
     def run(self) -> None:
+        self.interactive = True
         self.banner()
         setup_readline(self.cache.completion)
         while True:
@@ -241,6 +273,9 @@ class Repl:
         if cmd is None or cmd.name != "/trace":  # reading the history should not fill it
             HISTORY.comment(line)
         try:
+            if word.startswith("$"):
+                self.value_line(line)
+                return True
             if word.startswith(commands.BUILTIN_PREFIX):
                 if cmd is None:
                     raise commands.CommandError(f"Unknown command: {sanitize(word)}\n" + dim('Type "/help" for usage.'))
@@ -252,6 +287,9 @@ class Repl:
                 print(red(str(e)))
             print(red(usage_text(e.command or cmd)))
         except commands.CommandError as e:
+            self.failures += 1
+            print(red(str(e)))
+        except RefError as e:
             self.failures += 1
             print(red(str(e)))
         except RequestCancelled:
@@ -281,19 +319,55 @@ class Repl:
             print(red(f"Unexpected error: {type(e).__name__}: {sanitize(str(e))}"))
         return True
 
+    def value_line(self, line: str) -> None:
+        """A line that starts with `$`: `$name := REF` sets a variable; a reference alone shows it."""
+        from .values import parse_ref
+
+        line = line.strip()
+        name, sep, source = line.partition(" := ")
+        if sep:
+            source = source.strip()
+            self.values.assign(name[1:], resolve_ref(self, source), source)
+            return
+        ref = parse_ref(line)
+        node = resolve_ref(self, ref)
+        if ref.keys:
+            from .commands.variables import render_keys
+            from .values import keys_of
+
+            render_keys(keys_of(node))
+            return
+        show_node(self, node)
+
     def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send a request whose reply the command shows, and return its result (or raise
         McpError).  The reply becomes the last response, for /result."""
         resp = self.session.send_request(method, params)
-        self.last_response = resp
+        self.remember(resp)
         return self.session.result_of(method, resp)
+
+    def remember(self, resp: dict[str, Any]) -> Result:
+        """Make a reply the last response, for /result, and the newest numbered result."""
+        self.last_response = resp
+        return self.values.results.add(resp)
 
     def show(self, resp: dict[str, Any]) -> None:
         """Show a reply in full; it becomes the last response, for /result."""
-        self.last_response = resp
+        result = self.remember(resp)
         if "error" in resp:
             self.failures += 1
         render_response(resp)
+        self.show_hint(result)
+
+    def show_hint(self, result: Result) -> None:
+        """One dim line saying how to reach the result and what is in it."""
+        import shutil
+        import sys
+
+        from .values import hint
+
+        if self.hints and self.interactive and sys.stdout.isatty():
+            print(dim(hint(result, shutil.get_terminal_size().columns)))
 
     def show_call(self, resp: dict[str, Any], tool: dict[str, Any] | None = None) -> None:
         """Show a tools/call response, following it if it is a task."""

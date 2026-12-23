@@ -21,6 +21,38 @@ and the time since connecting includes the time stopped.  It leaves out
 the URL's query and a stdio command's arguments, which may hold a
 credential.
 
+## Results and variables
+
+Every response shown at the prompt is a numbered result, and a dim line
+after it says how to reach it and what is in it:
+
+```
+mcp> unicode_search query=LEFTWARD
+…
+→ $1  {results: list[168] of {character, name, hex, …}, count: 168, total: 168}  · $1:keys
+mcp> $leftwards := $
+mcp> $leftwards.results[0].name
+"BLACK LEFTWARDS BULLET"
+```
+
+- `$` is the latest result, `$3` result 3, `$-1` the newest and `$-2` the
+  one before; `$MCP.LATEST` spells out `$`.  Use numbers in scripts:
+  "latest" moves when replies arrive between lines.
+- A result's value is the JSON inside it: its `structuredContent`, else
+  the JSON in its only text block, else the result itself.  `:raw` after
+  a result is the JSON-RPC response it came in (`$3:raw`).
+- Paths go inside: `.key`, `[0]`, `[-1]`, `[*]` (every item), and
+  `["any key"]`.  `:keys` lists what is inside, each key with its type
+  and size; Tab completes keys and shows the same.
+- `$name := $ref` keeps something under a name; `/var` lists, shows,
+  unsets and saves variables.  Names starting with "mcp" are reserved.
+- `$MCP` is what the driver knows, read-only: `$MCP` alone lists its
+  fields.
+- `/result`, `/result show`, `/result list` and `/result save` take a
+  result first (`/result show $3 2`); without one they mean the last
+  response.
+- The hint shows only at an interactive prompt; `/hints off` hides it.
+
 ## Protocol eras and revisions
 
 MCP has two eras: the `initialize` handshake (2024-11-05 to 2025-11-25)

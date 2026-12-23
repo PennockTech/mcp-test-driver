@@ -234,6 +234,19 @@ class TraceHistory:
                 raise Unavailable(f"Message {number} has been dropped from the history; {where}.")
             return found
 
+    def find_received(self, data: bytes, within: int = 50) -> int | None:
+        """The number of a recently received message serialized as `data`, or None.
+
+        Results find their message this way: the response was recorded on
+        its way in, just before the REPL saw it.
+        """
+        with self._lock:
+            for item in list(reversed(self._items))[:within]:
+                if (isinstance(item, Message) and item.direction == "<<<" and item.size == len(data)
+                        and item.data == data):
+                    return item.number
+        return None
+
     def entries(self, newest: int | None = None) -> list[Entry]:
         """The entries for the `newest` messages (all if None), each with the lines typed
         before it, and any lines typed since the last message."""

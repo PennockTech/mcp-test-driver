@@ -185,6 +185,20 @@ class TestGrammar:
                   self.FLAGS, text)
         assert why in str(e.value) and "\x1b" not in str(e.value)
 
+    def test_a_parameter_with_only_is_skipped_when_the_word_does_not_fit(self) -> None:
+        params = (Param("ref", optional=True, only=lambda w: w.startswith("$")), Param("n"), Param("file"))
+        a = parse(params, (FORCE,), "$3 1 out")
+        assert (a.text("ref"), a.text("n"), a.text("file")) == ("$3", "1", "out")
+        a = parse(params, (FORCE,), "1 out -f")
+        assert a.opt_text("ref") is None and a.text("n") == "1" and a.flag("force")
+        with pytest.raises(UsageError):
+            parse(params, (), "$3 1")
+
+    def test_only_must_be_optional(self, scratch_registry: None) -> None:
+        with pytest.raises(TypeError, match="has only=, so it must be optional"):
+            type("X", (Command,), {"params": (Param("x", only=str.isdigit),), "run": lambda self, r, a: None},
+                 name="/x-only", group="Session", summary="s")
+
 
 class TestRegistry:
     def test_every_command_has_usage_and_summary(self) -> None:

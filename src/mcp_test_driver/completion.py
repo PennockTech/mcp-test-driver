@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
+from functools import partial
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
@@ -169,6 +170,40 @@ def _enum_values(prop: dict[str, Any]) -> list[str]:
     return []
 
 
+# What Tab offers for a `$` reference, each with a note to show beside it; set by the REPL.
+type ValueSource = Callable[[str], list[tuple[str, str]]]
+value_source: ValueSource | None = None
+
+
+def set_value_source(source: ValueSource | None) -> None:
+    global value_source
+    value_source = source
+
+
+def _value_matches(rl: ReadlineModule, text: str) -> list[str]:
+    """`$` words: variables, result numbers, $MCP fields and keys inside values, with notes."""
+    pairs = value_source(text) if value_source is not None else []
+    notes = dict(pairs)
+    hook = getattr(rl, "set_completion_display_matches_hook", None)
+    if hook is not None:
+        hook(partial(_show_notes, rl, notes) if notes else None)
+    return sorted(notes)
+
+
+def _show_notes(rl: ReadlineModule, notes: dict[str, str], substitution: str, matches: list[str],
+                longest: int) -> None:
+    """List the matches with what each holds, then draw the prompt and line again."""
+    import sys
+
+    from .color import dim
+
+    print()
+    for m in matches:
+        print(f"  {m:<{longest}}  {dim(notes.get(m, ''))}")
+    sys.stdout.write("mcp> " + rl.get_line_buffer())
+    sys.stdout.flush()
+
+
 _LOG_LEVELS = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
 
 
@@ -222,6 +257,8 @@ _ALL_CLIENT_METHODS = frozenset().union(
 
 def make_completer(state: CompletionState):  # noqa: ANN201
     """Return a readline completer function with closure over completion state."""
+    # Value matches are worked out once per Tab, for idx 0, not again for each match.
+    _last_values: list[str] = []
 
     def completer(text: str, idx: int) -> str | None:
         rl = _get_readline()
@@ -231,7 +268,13 @@ def make_completer(state: CompletionState):  # noqa: ANN201
         begin = rl.get_begidx()
         before = buf[:begin].split()
 
-        if begin == 0 or not before:
+        if idx == 0:
+            hook = getattr(rl, "set_completion_display_matches_hook", None)
+            if hook is not None:
+                hook(None)  # only `$` words get the listing with notes
+        if text.startswith("$"):
+            matches = _value_matches(rl, text) if idx == 0 else _last_values
+        elif begin == 0 or not before:
             matches = sorted(c for c in state.all_first_words if c.startswith(text))
         else:
             first = before[0]
@@ -250,6 +293,8 @@ def make_completer(state: CompletionState):  # noqa: ANN201
             else:
                 matches = []
 
+        if idx == 0 and text.startswith("$"):
+            _last_values[:] = matches
         return matches[idx] if idx < len(matches) else None
 
     return completer

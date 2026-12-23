@@ -44,6 +44,10 @@ Prefer a number from the list over `-1` (the newest) when notifications
 or server requests can arrive between the lines: `-1` may not be the
 message you think.
 
+Results are numbered too, so a value can be checked without saving it:
+`-c 'echo text=hi' -c '$1.text' -c '$1:keys'`.  Use the number (`$1`),
+not `$` or `$-1`, for the same reason as above.
+
 A tool with a `tool_scripts` entry can send notifications, server
 requests, MRTR results, task handles, stderr, or exit mid-call.
 

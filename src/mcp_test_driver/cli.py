@@ -443,6 +443,7 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
     # What discovery read stands in for a first /server-card, so nothing asks for it again.
     repl.server_card = getattr(args, "card_report", None)
     repl.prefer_ai_catalog = args.prefer_ai_catalog
+    repl.hints = not args.quiet
     if batch:
         sys.exit(run_batch(session, repl, args))
     if args.conformance_client:

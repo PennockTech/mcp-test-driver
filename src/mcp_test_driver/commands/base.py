@@ -131,6 +131,9 @@ class Param:
     shown: str = ""
     # With `rest`: keep trailing spaces, as typed.
     verbatim: bool = False
+    # For an optional parameter: it takes a word only when this says yes, and is skipped
+    # otherwise, so it may come before required ones (`/result show [$ref] [n]`).
+    only: Callable[[str], bool] | None = None
 
     def synopsis(self) -> str:
         if self.shown:
@@ -232,6 +235,8 @@ def parse(params: tuple[Param, ...], flags: tuple[Flag, ...], text: str) -> Args
             except ValueError as e:
                 raise UsageError(f"{flag.name}: {sanitize(str(e))}") from None
             continue
+        while pending and pending[0].only is not None and not pending[0].only(tok):
+            values.setdefault(pending.pop(0).name, None)
         if not pending:
             raise UsageError(f"Unexpected {sanitize(tok)!r}")
         p = pending[0]
@@ -415,9 +420,11 @@ def _check_params(cls: type[Command]) -> None:
         keys.append(p.name)
         if (p.rest or p.many) and i != len(cls.params) - 1:
             _refuse(cls, f"parameter {p.name!r} takes the rest of the line, so it must come last")
+        if p.only is not None and not p.optional:
+            _refuse(cls, f"parameter {p.name!r} has only=, so it must be optional")
         if seen_optional and not p.optional:
             _refuse(cls, f"required parameter {p.name!r} follows an optional one")
-        seen_optional = seen_optional or p.optional
+        seen_optional = seen_optional or (p.optional and p.only is None)
     if len(set(keys)) != len(keys):
         _refuse(cls, "two parameters or flags share a name")
     if any(not f.name.startswith("-") or f.name == "--" for f in cls.flags):
@@ -590,5 +597,6 @@ def by_group() -> list[tuple[str, list[type[Command]]]]:
 
 
 def display_tool_name(raw: str) -> str:
-    """What a tool is called at the prompt: sanitized, no spaces, no builtin prefix."""
-    return sanitize(raw).replace(" ", "_").lstrip(BUILTIN_PREFIX)
+    """What a tool is called at the prompt: sanitized, no spaces, no builtin prefix, and no
+    leading `$`, which starts a reference to a result or variable."""
+    return sanitize(raw).replace(" ", "_").lstrip(BUILTIN_PREFIX + "$")

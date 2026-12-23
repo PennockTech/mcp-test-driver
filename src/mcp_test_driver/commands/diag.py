@@ -13,6 +13,8 @@ from ..messages import JsonObject, as_obj
 from ..render import human_size, render_block, render_resource_contents, render_response
 from ..results import MANIFEST, Block, blocks_of, manifest, zip_of
 from ..sanitize import safe_json, sanitize
+from ..values import Result as StoredResult
+from ..values import is_ref, resolve
 from . import Args, Command, CommandError, ListCommand, Param, ViewCommand
 from .saving import UNTRUSTED_MANY, Payload, SaveCommand, Tree, TreeFile, server_provenance
 
@@ -72,27 +74,47 @@ class FindingsClear(Command, parent=Findings, name="clear", summary="forget them
         print(dim("Findings cleared."))
 
 
+# Every /result form takes an optional result first: $3, $-1, $, or a variable set to a result.
+RESULT_REF = Param("ref", optional=True, only=is_ref, shown="[$ref]")
+
+
 class Result(ViewCommand[JsonObject | None], name="/result", hidden_alias=("/last",), group="Diagnostics",
-             summary="Show the last response as raw JSON, list its parts, or save them"):
+             summary="Show the last response (or result $ref) as raw JSON, list its parts, or save them"):
     own_usage = "the last response as raw JSON"
     empty = "No response yet."
+    params = (RESULT_REF,)
 
     def provide(self, repl: Repl, a: Args) -> JsonObject | None:
-        return repl.last_response
+        return _response(repl, a)
 
     def render(self, repl: Repl, data: JsonObject | None) -> None:
         print(safe_json(data))
 
 
-def _blocks(repl: Repl) -> list[Block]:
-    return blocks_of(repl.last_response.get("result")) if repl.last_response is not None else []
+def _response(repl: Repl, a: Args) -> JsonObject | None:
+    """The response a /result command is about: the result named, else the last one."""
+    ref = a.opt_text("ref")
+    if ref is None:
+        return repl.last_response
+    node = resolve(repl, ref)
+    if not isinstance(node, StoredResult):
+        raise CommandError(f"{sanitize(ref)} is a value inside a result, not a result: "
+                           "name one as $3, $-1 or $ (/var to see variables).")
+    return node.response
+
+
+def _blocks(repl: Repl, a: Args) -> list[Block]:
+    response = _response(repl, a)
+    return blocks_of(response.get("result")) if response is not None else []
 
 
 class ResultList(ListCommand, parent=Result, name="list",
                  summary="its content blocks, numbered, with the file name each gets"):
+    params = (RESULT_REF,)
+
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
         return [{"number": b.number, "kind": b.kind, "mimeType": b.mime, "uri": b.uri, "file": b.file,
-                 "size": len(b.data) if b.data is not None else None, "note": b.note} for b in _blocks(repl)]
+                 "size": len(b.data) if b.data is not None else None, "note": b.note} for b in _blocks(repl, a)]
 
     def render(self, repl: Repl, data: list[JsonObject]) -> None:
         if not data:
@@ -113,22 +135,23 @@ class ResultList(ListCommand, parent=Result, name="list",
 
 class ResultShow(Command, parent=Result, name="show",
                  summary="show the response again as it was first shown, or only block n"):
-    params = (Param("n", optional=True),)
+    params = (RESULT_REF, Param("n", optional=True))
 
     def run(self, repl: Repl, a: Args) -> None:
-        if repl.last_response is None:
+        response = _response(repl, a)
+        if response is None:
             print(dim("No response yet."))
             return
-        _show(repl.last_response, _blocks(repl), a.opt_text("n"))
+        _show(response, _blocks(repl, a), a.opt_text("n"))
 
 
 class ResultSave(SaveCommand, parent=Result, name="save",
                  summary="write block n (text as UTF-8, data decoded); all:dir writes every block, and "
                          "manifest.json, into a new directory; all:zip the same, as a zip file"):
-    params = (Param("what", shown="<n|all:dir|all:zip>"), Param("path"))
+    params = (RESULT_REF, Param("what", shown="<n|all:dir|all:zip>"), Param("path"))
 
     def fetch(self, repl: Repl, a: Args) -> Payload | Tree:
-        blocks = _blocks(repl)
+        blocks = _blocks(repl, a)
         if not blocks:
             raise CommandError("The last response has no content to save.")
         what = a.text("what")

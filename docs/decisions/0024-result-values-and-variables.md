@@ -1,0 +1,59 @@
+# 0024: Every shown response is a numbered result; `$` references name results and the JSON inside them
+
+Status: Accepted (2026-12-18)
+
+## Context
+
+A long result (`unicode_search query=LEFTWARD` returns 64.7 KiB of JSON in
+one text block, with no `structuredContent`) scrolls away, and `/result`
+could only show the last response again or save its blocks.  People want
+to re-show earlier results, look inside them and keep the parts they
+care about, without a query language built into the driver.
+
+## Decision
+
+- Every response `/result` sees (`Repl.show()`, `Repl.call()`, `/request`
+  replies) gets a result number in its own sequence, separate from trace
+  message numbers.  A result's response lives in the trace history
+  (0020), so that history's one budget, and its rule that only the
+  newest large message is kept whole, bound results too.  The newest
+  result and any result a variable holds keep their own parsed copy.
+- References: `$3`, `$-1` (newest), `$MCP.LATEST`, and a bare `$` (a `$` not
+  followed by a letter, `_`, a digit, `-` or `{`) for the latest.  Paths
+  follow: `.key`, `[0]`, `[-1]`, `[*]`, `["odd key"]`.  `:raw` (straight
+  after a result) is its JSON-RPC response; `:keys` (last) lists what is
+  inside.  Modifiers are never path keys, so a server's keys cannot
+  collide with ours.  `$_` is never bound: in a shell it is the previous
+  command's last argument.
+- The value of a result is the JSON inside it: `structuredContent`, else
+  the JSON in its only text block (or only resource contents), else the
+  result object.
+- Variables are `[A-Za-z_][A-Za-z0-9_]*`; every name starting with "mcp",
+  in any case, is reserved.  `$name := $ref` (a space before `:=`), `/var
+  set` and `/let` set one.  A line starting with `$` is a reference, so a
+  tool name loses a leading `$` as it loses a leading `/`.
+- `$MCP` is a read-only tree whose fields are computed when read
+  (`LATEST`, `RESULTS[n]`, `URL`, `TOOLS`).  `$MCP` alone lists its
+  fields; it is never dumped.  Before 1.0 its fields may change.
+- At an interactive prompt, a dim hint line follows each shown result:
+  its reference, its shape cut to the terminal width, and at most one next
+  step taken from the data.  Never under `--exec`, `--json`, `-q` or
+  without a terminal; `/hints off` turns it off.  One shape summary feeds
+  the hint, `:keys` and Tab.
+- Server data stays as sent in the store; everything printed from it
+  goes through `sanitize()` / `safe_json()` (0004), names and keys in our
+  own error messages included.
+
+## Consequences
+
+- A builtin that shows a response must use `repl.show()` or `repl.call()`
+  (already the rule, 0021), or it gets no number.
+- `/result` forms take an optional leading `$ref`; a bare number after
+  `show` or `save` is still a block number.
+- An older result can be dropped with the trace history: `$3` then says
+  why and points at `/trace keep` and `$name := $3`.  With the history
+  off (`/trace keep 0`), only the newest result and variables remain.
+- A result finds its trace message by its serialization among the
+  recently received messages, so the transport must record a response
+  unchanged before the REPL sees it.
+- Tests: `tests/test_values.py`.

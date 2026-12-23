@@ -43,8 +43,10 @@ A mistake in the declaration is a `TypeError` at import that points here.
      `rest=True` takes the rest of the line as typed (JSON, `key=val`,
      a path with spaces); `many=True` takes every remaining word.  Only
      the last parameter may do either, and a required one never follows
-     an optional one.  A `ValueError` from `convert` is a usage error
-     with its message.
+     an optional one, except after an optional one with `only=`, a
+     predicate: the word goes to it only when it says yes, else to the
+     next parameter (`/result show [$ref] [n]` uses `only=is_ref`).  A
+     `ValueError` from `convert` is a usage error with its message.
    - **Flags:** `Flag("--limit", "limit", value=whole_number)` or a
      switch `Flag("-v", "verbose")`.  They may go anywhere before `--` or
      before a `rest` parameter.  Every command that writes a file takes
@@ -92,7 +94,8 @@ A mistake in the declaration is a `TypeError` at import that points here.
      choose a default mechanism.
    - Send a request whose reply the command shows with `repl.call(...)`
      (returns the result) or show a whole reply with `repl.show(...)`,
-     so `/result` can show and save it.  Requests the user does not see
+     so `/result` can show and save it and it becomes a numbered result
+     for `$` references (decision 0024).  Requests the user does not see
      (fetching lists, reading what a save writes) use `repl.session`.
      Never build JSON-RPC IDs yourself.
    - Fetch lists through `repl.cache`, so unadvertised lists are fetched
