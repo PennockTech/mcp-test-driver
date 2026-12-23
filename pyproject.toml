@@ -95,4 +95,5 @@ commands = [["pytest", { replace = "posargs", default = ["tests/"], extend = tru
 include = ["src/"]
 
 [tool.uv]
+# Dependabot's cooldown in .github/dependabot.yml must be at least as long.
 exclude-newer = "3 days"

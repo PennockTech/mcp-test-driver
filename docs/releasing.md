@@ -17,6 +17,17 @@ VERSION_OVERRIDE=v0.3.0 task next-version:show  # or choose it
 
 ## Before tagging
 
+See what the lock file is behind on, and decide whether to take it now:
+
+```sh
+task outdated    # changes nothing; `uv run uv lock --upgrade` takes the updates
+```
+
+`uv.lock` is not published, so users already run the newest `urllib3` and
+`gnureadline`.  Dependabot opens one pull request a month with every
+update (`.github/dependabot.yml`), and `task release:commits-and-tag`
+repeats this list as a warning, but goes on to commit and tag.
+
 Check the exact `main` you will release, after the last dependency or
 tool bump; a passing `pytest` is not enough:
 

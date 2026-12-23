@@ -72,6 +72,52 @@ tasks:
       - task: typecheck
       - task: test
 
+  outdated:
+    # Only ever a warning, even when the check cannot run: release:preflight
+    # calls this, and the minutes before tagging are the worst time to be made
+    # to bump something.  Packages that users install come first, because they
+    # already get the new versions: uv.lock is not published.
+    desc: List locked dependencies with newer versions (changes nothing)
+    silent: true
+    env:
+      task_exe: "{{.TASK_EXE}}"
+      task_name: "{{.TASK}}"
+    cmd: |-2
+      if ! plan="$(uv lock --upgrade --dry-run --color never 2>&1)" ||
+         ! shipped="$(uv export --frozen --quiet --no-dev --all-extras --no-emit-project --no-hashes --no-annotate --no-header)"; then
+        echo >&2 "${task_exe}: ${task_name}: warning: could not check for newer dependencies:"
+        printf >&2 '%s\n' "$plan"
+        exit 0
+      fi
+
+      runtime=()
+      dev=()
+      while read -r verb name change; do
+        [[ "$verb" == "Update" ]] || continue
+        # Exported lines look like: name==1.2.3 ; marker
+        if [[ $'\n'"$shipped" == *$'\n'"${name}=="* ]]; then
+          runtime+=("$name $change")
+        else
+          dev+=("$name $change")
+        fi
+      done <<<"$plan"
+
+      if [[ $(( ${#runtime[@]} + ${#dev[@]} )) -eq 0 ]]; then
+        echo >&2 "Locked dependencies are current."
+        exit 0
+      fi
+      echo >&2 "${task_exe}: ${task_name}: warning: uv.lock is behind (this does not stop a release):"
+      if [[ ${#runtime[@]} -gt 0 ]]; then
+        echo >&2 "Runtime, which users already get:"
+        printf >&2 '  - %s\n' "${runtime[@]}"
+      fi
+      if [[ ${#dev[@]} -gt 0 ]]; then
+        echo >&2 "Development only:"
+        printf >&2 '  - %s\n' "${dev[@]}"
+      fi
+      # The project's own uv, since an older one rewrites the lock file's format.
+      echo >&2 "To take them: uv run uv lock --upgrade, then repeat the checks in docs/releasing.md."
+
   run:
     desc: Run mcp-test-driver (pass args after --)
     cmds:
@@ -138,52 +184,54 @@ tasks:
       uv version --no-sync "${nv#v}"
 
   release:preflight:
-    desc: Verify we're on main and up-to-date with all remotes
+    desc: Verify we're on main and up-to-date with all remotes; warn of outdated dependencies
     internal: true
     silent: true
     env:
       task_exe: "{{.TASK_EXE}}"
       task_name: "{{.TASK}}"
-    cmd: |-2
-      branch="$(git rev-parse --abbrev-ref HEAD)"
+    cmds:
+      - |-2
+        branch="$(git rev-parse --abbrev-ref HEAD)"
 
-      # FUTURE: also allow release/v* branches (see release:commits-and-tag for full design notes)
-      if [[ "$branch" != "main" ]]; then
-        echo >&2 "${task_exe}: ${task_name}: must be on 'main', currently on ${branch@Q}"
-        exit 1
-      fi
-
-      if ! git diff --quiet || ! git diff --cached --quiet; then
-        echo >&2 "${task_exe}: ${task_name}: working tree or index is dirty — commit or stash first"
-        exit 1
-      fi
-
-      git fetch --all --quiet
-
-      local_sha="$(git rev-parse HEAD)"
-      stale=()
-      while IFS= read -r remote; do
-        remote_ref="refs/remotes/${remote}/${branch}"
-        if ! git rev-parse --verify "$remote_ref" >/dev/null 2>&1; then
-          continue
+        # FUTURE: also allow release/v* branches (see release:commits-and-tag for full design notes)
+        if [[ "$branch" != "main" ]]; then
+          echo >&2 "${task_exe}: ${task_name}: must be on 'main', currently on ${branch@Q}"
+          exit 1
         fi
-        remote_sha="$(git rev-parse "$remote_ref")"
-        if [[ "$remote_sha" == "$local_sha" ]]; then
-          continue
-        fi
-        # Remote is strictly behind us — that's fine (we have unpushed commits, or are about to)
-        if git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
-          continue
-        fi
-        stale+=("${remote}/${branch} (${remote_sha::12})")
-      done < <(git remote)
 
-      if [[ ${#stale[@]} -gt 0 ]]; then
-        echo >&2 "${task_exe}: ${task_name}: local ${branch} is behind or has diverged from:"
-        printf >&2 '  - %s\n' "${stale[@]}"
-        echo >&2 "Pull or rebase before releasing."
-        exit 1
-      fi
+        if ! git diff --quiet || ! git diff --cached --quiet; then
+          echo >&2 "${task_exe}: ${task_name}: working tree or index is dirty — commit or stash first"
+          exit 1
+        fi
+
+        git fetch --all --quiet
+
+        local_sha="$(git rev-parse HEAD)"
+        stale=()
+        while IFS= read -r remote; do
+          remote_ref="refs/remotes/${remote}/${branch}"
+          if ! git rev-parse --verify "$remote_ref" >/dev/null 2>&1; then
+            continue
+          fi
+          remote_sha="$(git rev-parse "$remote_ref")"
+          if [[ "$remote_sha" == "$local_sha" ]]; then
+            continue
+          fi
+          # Remote is strictly behind us — that's fine (we have unpushed commits, or are about to)
+          if git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+            continue
+          fi
+          stale+=("${remote}/${branch} (${remote_sha::12})")
+        done < <(git remote)
+
+        if [[ ${#stale[@]} -gt 0 ]]; then
+          echo >&2 "${task_exe}: ${task_name}: local ${branch} is behind or has diverged from:"
+          printf >&2 '  - %s\n' "${stale[@]}"
+          echo >&2 "Pull or rebase before releasing."
+          exit 1
+        fi
+      - task: outdated
 
   release:check:
     # Succeeds only if the check does, so that it can guard a tag push:

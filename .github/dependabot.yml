@@ -1,0 +1,27 @@
+# Keeps uv.lock moving between releases, so that updates meet CI well before
+# release day.  `task outdated` shows what is waiting at any other time.
+
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    # Never shorter than exclude-newer in pyproject.toml, or uv refuses to lock
+    # what Dependabot picked.  Equal, so that both offer the same versions;
+    # zizmor would like a week.
+    cooldown:
+      default-days: 3 # zizmor: ignore[dependabot-cooldown]
+    # The ranges in pyproject.toml are what we promise to users: urllib3>=2.0
+    # is not to become >= whatever is newest.
+    versioning-strategy: lockfile-only
+    # The default is direct dependencies only.
+    allow:
+      - dependency-type: all
+    groups:
+      python:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore
+      include: scope
