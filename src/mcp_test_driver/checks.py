@@ -197,7 +197,11 @@ def check_session(session: McpSession, lists: dict[str, list[dict[str, Any]]]) -
 def check_tool_result(log: DiagnosticLog, spec: SpecVersion, tool: dict[str, Any], result: Any) -> None:
     """Structured output (2025-06-18+): a tool with an outputSchema MUST return
     structuredContent conforming to it.  Validation uses the optional
-    `jsonschema` package when it is installed."""
+    `jsonschema` package when it is installed.
+
+    The server wrote the schema, so a $ref to another document is never
+    fetched (decision 0008): giving jsonschema a registry replaces its
+    default one, which would."""
     if not isinstance(result, dict) or result.get("isError"):
         return
     schema = tool.get("outputSchema")
@@ -211,12 +215,14 @@ def check_tool_result(log: DiagnosticLog, spec: SpecVersion, tool: dict[str, Any
         return
     try:
         import jsonschema
+        from jsonschema_specifications import REGISTRY
+        from referencing.exceptions import NoSuchAnchor, PointerToNowhere, Unresolvable
     except ImportError:
         log.note("structured-content-unvalidated",
                  "install the jsonschema package to validate structuredContent against outputSchema")
         return
     try:
-        jsonschema.validate(result["structuredContent"], schema)
+        jsonschema.validate(result["structuredContent"], schema, registry=REGISTRY)
     except jsonschema.ValidationError as e:
         log.violation("structured-content-invalid",
                       f"tool {name!r} structuredContent does not match its outputSchema: {sanitize_any(e.message)}",
@@ -224,3 +230,13 @@ def check_tool_result(log: DiagnosticLog, spec: SpecVersion, tool: dict[str, Any
     except jsonschema.SchemaError as e:
         log.violation("output-schema-invalid", f"tool {name!r} outputSchema is not valid: {sanitize_any(e.message)}",
                       "server/tools#output-schema")
+    except (Unresolvable, RecursionError) as e:
+        # jsonschema wraps the reason: its cause says what could not be resolved.
+        if isinstance(e, RecursionError) or isinstance(e.__cause__, (PointerToNowhere, NoSuchAnchor)):
+            log.violation("output-schema-invalid",
+                          f"tool {name!r} outputSchema has a $ref that never ends, or to something it does not define",
+                          "server/tools#output-schema")
+        else:
+            log.note("structured-content-unvalidated",
+                     f"tool {name!r} outputSchema refers to {sanitize_any(e.ref)!r}; that is never fetched, so "
+                     "structuredContent was not validated")

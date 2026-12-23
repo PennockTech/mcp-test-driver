@@ -14,6 +14,7 @@ Assume the server is hostile.  Tests for these defences are in
 | Hanging the client | Read timeout (`--timeout`, 120 s) that holds mid-line; 10 s connect timeout | `transport/stdio.py`, `transport/http.py` |
 | SSRF by redirect | Redirects are never followed; a 3xx is an error | `transport/http.py`, `fetch.py` |
 | SSRF or credential theft by naming another host | The HTTP+SSE `endpoint` must be same-origin; metadata fetches are GET-only, HTTPS except loopback, with no credentials | `transport/http_sse.py`, `fetch.py` |
+| SSRF by a `$ref` in a tool's `outputSchema` | Only references within the schema are followed; a remote one is noted and never fetched | `checks.py` |
 | DNS rebinding: a same-origin URL whose name now points elsewhere | Each hostname is pinned to the first address that connected, for the session; TLS and `Host` keep the name | `net.py` |
 | Header injection through a session ID or other value | CR, LF and NUL rejected in every header; session ID restricted to visible ASCII | `transport/base.py`, `transport/http.py` |
 | Response confusion with mismatched IDs | A response is matched by ID; strays are reported and never handed to a caller; IDs are never reused | `protocol.py` |

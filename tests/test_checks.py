@@ -178,3 +178,27 @@ class TestToolResults:
         log = DiagnosticLog()
         checks.check_tool_result(log, versions.V2025_06_18, self.TOOL, {"content": [], "structuredContent": {"n": "x"}})
         assert "structured-content-unvalidated" in _codes(log)
+
+    @staticmethod
+    def _with_ref(ref: str) -> dict:
+        return {"name": "t", "outputSchema": {"type": "object", "properties": {"n": {"$ref": ref}},
+                                              "$defs": {"int": {"type": "integer"}, "loop": {"$ref": "#/$defs/loop"}}}}
+
+    def test_remote_schema_reference_never_fetched(self, fake_http) -> None:  # noqa: ANN001
+        """The server wrote the schema: following its $ref would let it send us anywhere (decision 0008)."""
+        pytest.importorskip("jsonschema")
+        srv = fake_http({"documents": {"/schema": {"type": "string"}}})
+        log = DiagnosticLog()
+        checks.check_tool_result(log, versions.V2025_11_25, self._with_ref(f"{srv.origin}/schema"),
+                                 {"content": [], "structuredContent": {"n": 1}})
+        assert srv.requests == []
+        assert _codes(log) == {"structured-content-unvalidated": Kind.NOTE}
+
+    def test_local_schema_references(self) -> None:
+        pytest.importorskip("jsonschema")
+        for ref, code in (("#/$defs/int", "structured-content-invalid"), ("#/$defs/missing", "output-schema-invalid"),
+                          ("#/$defs/loop", "output-schema-invalid")):
+            log = DiagnosticLog()
+            checks.check_tool_result(log, versions.V2025_11_25, self._with_ref(ref),
+                                     {"content": [], "structuredContent": {"n": "x"}})
+            assert set(_codes(log)) == {code}
