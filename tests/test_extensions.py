@@ -35,7 +35,7 @@ def make(fake_stdio, log_path: Path) -> Iterator[Factory]:  # noqa: ANN001
         t = StdioTransport(fake_stdio({"log_path": str(log_path), "tools": SAMPLE_TOOLS, **scenario}), timeout=10)
         t.trace = False
         s = McpSession(t)
-        connect(s, ConnectOptions(era=era, probe_timeout=1))  # type: ignore[arg-type]
+        connect(s, ConnectOptions(era=era))  # type: ignore[arg-type]
         r = Repl(s)
         made.append(r)
         return r

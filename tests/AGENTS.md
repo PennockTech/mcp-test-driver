@@ -25,6 +25,10 @@ new server behaviour, add a scenario key to the fake.
 server process.  For a REPL driven by a fake, copy the `make_repl`
 fixture in `test_repl.py`.
 
+Pass a short `probe_timeout` only when the fake is meant to stay silent:
+starting it can take over a second on a busy CI runner, and a late
+answer to the probe is taken for a handshake-era server.
+
 When you add a scenario key, document it in that fake's docstring: the
 docstrings are the only reference.
 
