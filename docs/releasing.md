@@ -54,14 +54,17 @@ task conformance        # the official client scenarios; needs node and network
 
 ## Tagging
 
-On an up-to-date, clean `main`:
+On a clean `main` that matches its upstream, with nothing unpushed (the task
+refuses otherwise, because CI would never run on those commits):
 
 ```sh
 task release:commits-and-tag                    # or VERSION_OVERRIDE=vX.Y.Z task ...
 ```
 
 That commits the release version, makes a signed tag (an editor opens for
-its message), and commits the next dev version.  It never pushes.  Review,
+its message), and commits the next dev version.  That last commit says
+`[ci skip]`, so pushing `main` starts no CI run; `task release:check`
+tests the same code.  It never pushes.  Review,
 then push `main` first and check the release would build before pushing
 the tag:
 
