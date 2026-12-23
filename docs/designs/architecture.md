@@ -30,6 +30,7 @@ src/mcp_test_driver/
   fetch.py       narrow fetcher for server-supplied URLs (JSON documents, icon bytes)
   net.py         proxy selection, TLS trust, DNS pinning; the only builder of HTTP clients
   cards.py       Server Cards and AI Catalogs: checks and the /server-card, --server-card report
+  links.py       Link headers and HTML <link> elements, for the draft ways to find a catalog
   icons.py       icon lint (type and size from the bytes, origin) and same-origin loading
   tracelog.py    the trace history: recent messages kept whole and numbered, for /trace list|show|save
   skillfiles.py  skills as directories: naming them, and safe local paths for their files

@@ -156,7 +156,7 @@ def _server_card(repl: Repl, url: str) -> None:
     if state.initialized and transport.url == url:
         kind = "sse" if isinstance(transport, HttpSseTransport) else "streamable-http"
         live = Live(state.server_info, state.version, list(state.supported), kind)
-    rep = report(repl.session.findings, repl.fetcher(), url, live)
+    rep = report(repl.session.findings, repl.fetcher(), url, live, prefer_ai_catalog=repl.prefer_ai_catalog)
     repl.server_card = rep
     for line in rep.lines:
         print(line)

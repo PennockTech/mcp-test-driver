@@ -42,6 +42,7 @@ new decision supersedes one.
 | [0020](decisions/0020-trace-history.md) | `/trace save` always writes the whole message; the trace history is bounded by one size budget, in which only the newest large message is kept whole. |
 | [0021](decisions/0021-shared-command-behaviour.md) | A builtin command is a class that declares its words; dispatch, parsing, usage, help, Tab and errors are derived from the declaration and never written per command. |
 | [0022](decisions/0022-bare-host-discovery.md) | A URL with no path moves to an endpoint its Server Cards name only on the same origin and only when one server is named; several are listed, never guessed. |
+| [0023](decisions/0023-look-everywhere-use-one.md) | Every way to find a card is looked at and reported, draft ones labelled draft and never more than notes; precedence, MCP's own first unless `--prefer-ai-catalog`, only picks the one used. |
 
 Record a new decision when a change sets a rule that later work must
 respect, or reverses one above: copy

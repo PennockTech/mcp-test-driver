@@ -151,6 +151,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--no-discover", dest="discover", action="store_false",
                    help="connect to a URL with no path as given, without first reading its Server Card "
                         "and AI Catalog to find the MCP endpoint")
+    g.add_argument("--prefer-ai-catalog", action=argparse.BooleanOptionalAction, default=False,
+                   help="when Server Cards disagree, use one that a page links to by the draft ai-catalog "
+                        "specification before one from MCP's own locations (default: MCP's first; this may "
+                        "change if MCP adopts ai-catalog)")
     g.add_argument("--no-listen", dest="listen", action="store_false",
                    help="don't open the HTTP GET listening stream after initialize (2025-03-26 to 2025-11-25)")
     g.add_argument("--header", action="append", default=[], metavar="'NAME: VALUE'",
@@ -175,8 +179,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--probe-versions", action="store_true",
                    help="offer each known revision in turn and report what the server negotiates")
     g.add_argument("--server-card", action="store_true",
-                   help="fetch and check the URL's Server Card and AI Catalog over HTTP, then exit; never "
-                        "opens an MCP session or logs in (status 1 on errors, 2 if neither document is found)")
+                   help="fetch and check every Server Card and AI Catalog found for the URL over HTTP, then "
+                        "exit; never opens an MCP session or logs in (status 1 on errors, 2 if none is found)")
     g.add_argument("--json", action="store_true",
                    help="with --check/--probe/--server-card: print one JSON document")
     g.add_argument("--conformance-client", action="store_true",
@@ -304,7 +308,8 @@ def discover_path(args: argparse.Namespace) -> bool:
     print(f"No path in {sanitize(url)}, so looking for its Server Card and AI Catalog "
           "(--no-discover to skip):", file=sys.stderr)
     disc = discover_endpoint(JsonFetcher(net=net), url,
-                             transport="sse" if args.transport == "sse" else "streamable-http")
+                             transport="sse" if args.transport == "sse" else "streamable-http",
+                             prefer_ai_catalog=args.prefer_ai_catalog)
     for line in disc.lines:
         print(line, file=sys.stderr)
     if disc.ambiguous:
@@ -436,6 +441,7 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
     repl = Repl(session, net=args.net)
     # What discovery read stands in for a first /server-card, so nothing asks for it again.
     repl.server_card = getattr(args, "card_report", None)
+    repl.prefer_ai_catalog = args.prefer_ai_catalog
     if batch:
         sys.exit(run_batch(session, repl, args))
     if args.conformance_client:
@@ -476,13 +482,15 @@ def run_card_report(args: argparse.Namespace) -> int:
         print(f"Error: {e}", file=sys.stderr)
         return 2
     log = DiagnosticLog()
-    rep = report(log, JsonFetcher(net=net), target[0])
+    rep = report(log, JsonFetcher(net=net), target[0], prefer_ai_catalog=args.prefer_ai_catalog)
     status = 2 if not rep.found else 1 if log.worst() == Level.ERROR else 0
     if args.json:
         doc = {
             "target": target[0],
             "card_url": rep.card_url,
             "card": rep.card,
+            "card_draft_route": rep.draft or None,
+            "documents": [look.as_dict() for look in rep.looks],
             "findings": [f.as_dict() for f in log],
             "result": ["pass", "fail", "not-found"][status],
         }

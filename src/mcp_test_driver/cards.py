@@ -10,6 +10,11 @@ when the driver is connected, against what the live server says.  Cards
 are fetched only when asked for (decision 0008), and to find the endpoint
 of a URL with no path (decision 0022).
 
+Both also follow the ways to find a catalog that the draft ai-catalog
+specification adds and MCP does not have.  All are looked at and
+reported; route_order() says whose card is used, and what a draft route
+turns up is only ever a note (decision 0023).
+
 Card fields are advisory: when a card and the live server disagree, the
 live server wins, and a disagreement is a finding for the maintainer.
 Everything printed goes through sanitize() or safe_json(); findings go
@@ -20,14 +25,15 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
-from . import icons, versions
+from . import icons, links, versions
 from .color import bold, dim
 from .diagnostics import DiagnosticLog, Level
-from .fetch import Fetched, JsonFetcher, same_origin, well_formed
+from .fetch import Fetched, JsonFetcher, base_type, same_origin, well_formed
 from .messages import as_obj
 from .net import is_loopback
 from .sanitize import safe_json, sanitize, sanitize_any
@@ -38,6 +44,38 @@ CARD_SCHEMA_URI = "https://static.modelcontextprotocol.io/schemas/v1/server-card
 SCHEMA_REF = "ext-server-card schema.ts"
 DISCOVERY_REF = "ext-server-card docs/discovery.md"
 MAX_CATALOG_CARDS = 10
+
+# The ai-catalog specification (github.com/Agent-Card/ai-catalog) is a release
+# candidate that MCP has not adopted.  What only it defines is called draft
+# wherever the user sees it.
+AI_CATALOG_SPEC = "ai-catalog v0.9"
+AI_CATALOG_MAX_MAJOR = 1
+CATALOG_REL = "ai-catalog"
+MAX_CATALOG_DEPTH = 4  # levels of catalogs below the first; the depth the specification recommends
+MAX_DRAFT_CATALOGS = 10
+
+# The routes to a card.  A draft one is named for the user by its value.
+MCP_ROUTE = ""  # `<url>/server-card`, and the well-known catalog's card entries
+NESTED_ROUTE = "nested catalog"
+HEADER_ROUTE = "Link header"
+HTML_ROUTE = "HTML link element"
+
+
+def route_order(prefer_ai_catalog: bool = False) -> tuple[str, ...]:
+    """The routes in order of precedence: the card used is from the earliest one that names an endpoint.
+
+    By default MCP's own locations, then nested catalogs, the Link header and
+    the HTML link element.  Preferring ai-catalog gives that specification's
+    order: Link header, HTML, the well-known catalog (with `/server-card`,
+    which ai-catalog does not know), then what is nested in that catalog.
+    """
+    if prefer_ai_catalog:
+        return (HEADER_ROUTE, HTML_ROUTE, MCP_ROUTE, NESTED_ROUTE)
+    return (MCP_ROUTE, NESTED_ROUTE, HEADER_ROUTE, HTML_ROUTE)
+
+
+def _route_name(route: str) -> str:
+    return f"the draft {route}" if route else "MCP's own locations"
 
 _NAME_RE = re.compile(r"[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+")
 _REMOTE_URL_RE = re.compile(r"(https?://[^\s]+|\{[a-zA-Z_][a-zA-Z0-9_]*\}[^\s]*)")
@@ -60,10 +98,6 @@ def catalog_url_for(url: str) -> str:
     return urlunsplit((p.scheme, p.netloc, "/.well-known/ai-catalog.json", "", ""))
 
 
-def _media_type(content_type: str) -> str:
-    return content_type.split(";")[0].strip().lower()
-
-
 def _list(value: Any) -> list[Any]:
     return cast("list[Any]", value) if isinstance(value, list) else []
 
@@ -77,7 +111,7 @@ def _shown(value: Any, limit: int = 80) -> str:
 
 
 def check_http(log: DiagnosticLog, got: Fetched, what: str, media_type: str, *, card: bool) -> None:
-    ctype = _media_type(got.content_type)
+    ctype = base_type(got.content_type)
     if ctype != media_type:
         log.violation(f"{'server-card' if card else 'ai-catalog'}-content-type",
                       f"{what} is served as {sanitize(ctype) or 'no Content-Type'!r}, not {media_type}",
@@ -458,14 +492,14 @@ def compare_live(log: DiagnosticLog, card: dict[str, Any], mcp_url: str, live: L
 
 
 @dataclass(frozen=True)
-class CatalogCard:
+class CatalogEntry:
     identifier: str
     url: str | None
     data: Any
 
 
-def check_catalog(log: DiagnosticLog, catalog: Any) -> list[CatalogCard]:
-    """The catalog's Server Card entries, recording what is malformed."""
+def check_catalog(log: DiagnosticLog, catalog: Any, entry_type: str = CARD_MEDIA_TYPE) -> list[CatalogEntry]:
+    """The catalog's entries of one type, by default its Server Cards, recording what is malformed."""
     ref = DISCOVERY_REF + "#server-card-entries"
     if not isinstance(catalog, dict):
         log.violation("ai-catalog-not-object", "AI catalog is not a JSON object", ref)
@@ -474,10 +508,10 @@ def check_catalog(log: DiagnosticLog, catalog: Any) -> list[CatalogCard]:
     if not isinstance(entries, list):
         log.violation("ai-catalog-entries", "AI catalog has no entries list", ref)
         return []
-    out: list[CatalogCard] = []
+    out: list[CatalogEntry] = []
     for i, raw in enumerate(entries):
         entry = as_obj(raw)
-        if entry.get("type") != CARD_MEDIA_TYPE:
+        if entry.get("type") != entry_type:
             continue
         ident = entry.get("identifier")
         what = f"AI catalog entries[{i}]"
@@ -496,8 +530,250 @@ def check_catalog(log: DiagnosticLog, catalog: Any) -> list[CatalogCard]:
                             and urlsplit(url).scheme in ("http", "https")):
             log.violation("ai-catalog-entry", f"{what} url {_shown(url)!r} is not an http(s) URL", ref)
             continue
-        out.append(CatalogCard(ident, url if has_url else None, entry.get("data")))
+        out.append(CatalogEntry(ident, url if has_url else None, entry.get("data")))
     return out
+
+
+# ── looking everywhere for cards ───────────────────────────────────────
+#
+# Every place is looked at and reported, whatever the others gave; which
+# card is then used is a separate question (decision 0023).
+
+
+_ALREADY_READ = "already read"
+
+
+@dataclass
+class Look:
+    """One place looked at for cards, or seen and left alone."""
+
+    kind: str  # "server-card", "ai-catalog" or "page"
+    label: str
+    source: str  # the URL it was read from; for an embedded document, that of the catalog holding it
+    draft: str = ""  # the draft ai-catalog route that led here; empty for MCP's own locations
+    embedded: bool = False
+    got: Fetched | None = None  # None when embedded or not fetched
+    data: Any = None  # the document; for a page, the catalog URLs its links give, by route
+    note: str = ""  # why it was not read, or cannot be used
+    parent: Look | None = field(default=None, repr=False, compare=False)  # the catalog or page that led here
+
+    @property
+    def card(self) -> dict[str, Any] | None:
+        if self.kind == "server-card" and isinstance(self.data, dict) and not self.note:
+            return cast("dict[str, Any]", self.data)
+        return None
+
+    @property
+    def found(self) -> bool:
+        """Whether a card or catalog was there."""
+        return self.kind != "page" and self.data is not None and not self.note
+
+    def result(self) -> str:
+        """What came of it, sanitized."""
+        parts: list[str] = []
+        if self.got is not None:
+            page = self.kind == "page" and not self.got.error
+            parts.append(f"HTTP {self.got.status}" if page else self.got.describe())
+        elif self.embedded:
+            parts.append("embedded")
+        if self.kind == "page":
+            for route, urls in as_obj(self.data).items():
+                parts.append(f'{route} rel="{CATALOG_REL}": {", ".join(sanitize(u) for u in urls)}')
+            if not self.data:
+                parts.append(f'no link with rel="{CATALOG_REL}"')
+        if self.note:
+            parts.append(sanitize(self.note))
+        return "; ".join(parts)
+
+    def as_dict(self) -> dict[str, Any]:
+        """For --json: one entry of "documents"."""
+        return {"kind": self.kind, "url": self.source, "embedded": self.embedded, "draft_route": self.draft or None,
+                "result": self.result(), "data": self.data}
+
+
+@dataclass(frozen=True)
+class _CatalogRef:
+    """A catalog that only the draft ai-catalog specification leads to."""
+
+    entry: CatalogEntry
+    parent: Look  # where the reference was
+    route: str
+    depth: int = 0  # how many catalogs it is nested in
+
+
+def _draft_catalog_problem(catalog: Any) -> str:
+    """Why a document is not a catalog this driver can read (ai-catalog, Version Handling), or ""."""
+    version = as_obj(catalog).get("specVersion")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}", version):
+        return "not an AI Catalog: no valid specVersion"
+    if int(version.split(".")[0]) > AI_CATALOG_MAX_MAJOR:
+        return f"specVersion {version} is newer than this driver knows"
+    return ""
+
+
+class _Survey:
+    """Looks in every place that may lead to a card for url, all on url's origin.
+
+    The order here is only that of reading: `<url>/server-card`, the
+    well-known catalog and the cards it lists; then by the draft ai-catalog
+    routes, catalogs nested in the well-known one, and those that url's page,
+    or the origin's front page, links to.  A document that several routes
+    lead to is read, and reported, on the first; _cards_by_route() knows the
+    others.  Which card is used is up to route_order().
+    """
+
+    def __init__(self, fetcher: JsonFetcher, url: str) -> None:
+        self.fetcher = fetcher
+        self.url = url
+        self.looks: list[Look] = []
+        self._seen: set[str] = set()
+        self._cards = {False: 0, True: 0}  # fetched from catalogs, by whether a draft route led there
+
+    def run(self) -> list[Look]:
+        card_url = card_url_for(self.url)
+        self._fetch(Look("server-card", "server card", card_url), CARD_MEDIA_TYPE)
+        well_known = Look("ai-catalog", "AI catalog", catalog_url_for(self.url))
+        self._fetch(well_known, CATALOG_MEDIA_TYPE)
+        nested: list[_CatalogRef] = []
+        if well_known.data is not None:
+            self._read_cards(well_known)
+            nested = self._nested(well_known, NESTED_ROUTE, 1)
+        self._read_draft(nested)
+        pages = [self.url]
+        if urlsplit(self.url).path not in ("", "/"):
+            pages.append(front_page_for(self.url))
+        self._read_draft([ref for page in pages for ref in self._linked(page)])
+        return self.looks
+
+    def _fetch(self, look: Look, media_type: str) -> None:
+        self.looks.append(look)
+        self._seen.add(look.source)
+        look.got = self.fetcher.get(look.source, {"Accept": _accept(media_type)})
+        if look.got.ok:
+            look.data = look.got.data
+
+    def _may_fetch(self, look: Look) -> bool:
+        """False, with the reason noted, for a URL that is not ours to fetch or was already read."""
+        if look.source in self._seen:
+            look.note = _ALREADY_READ
+        elif not same_origin(look.source, self.url):
+            look.note = "another origin; not fetched"
+        else:
+            return True
+        self._seen.add(look.source)
+        self.looks.append(look)
+        return False
+
+    def _read_cards(self, catalog: Look) -> None:
+        # What is malformed is reported by report(); here it is just skipped.
+        for entry in check_catalog(DiagnosticLog(), catalog.data):
+            label = f"catalog card {_shown(entry.identifier)!r}"
+            if entry.url is None:
+                self.looks.append(Look("server-card", label, catalog.source, catalog.draft, embedded=True,
+                                       data=entry.data, parent=catalog))
+                continue
+            look = Look("server-card", label, entry.url, catalog.draft, parent=catalog)
+            if not self._may_fetch(look):
+                continue
+            if self._cards[bool(catalog.draft)] >= MAX_CATALOG_CARDS:
+                look.note = "not fetched: too many entries"
+                self.looks.append(look)
+                continue
+            self._cards[bool(catalog.draft)] += 1
+            self._fetch(look, CARD_MEDIA_TYPE)
+
+    # ── the draft ai-catalog routes ────────────────────────────────────
+
+    @staticmethod
+    def _nested(catalog: Look, route: str, depth: int) -> list[_CatalogRef]:
+        return [_CatalogRef(e, catalog, route, depth)
+                for e in check_catalog(DiagnosticLog(), catalog.data, CATALOG_MEDIA_TYPE)]
+
+    def _linked(self, page: str) -> list[_CatalogRef]:
+        """The catalogs a page links to, in its Link header or its HTML head."""
+        got = self.fetcher.get_bytes(page, {"Accept": ", ".join(links.HTML_TYPES)}, body_types=links.HTML_TYPES)
+        by_route = {HEADER_ROUTE: links.from_header(got.headers.get("link", ""), page, CATALOG_REL)}
+        if got.status == 200:
+            by_route[HTML_ROUTE] = links.from_html(got.body, page, CATALOG_REL)
+        look = Look("page", "page", page, "page links", got=got,
+                    data={route: urls for route, urls in by_route.items() if urls})
+        self.looks.append(look)
+        return [_CatalogRef(CatalogEntry(route, u, None), look, route) for route, urls in by_route.items()
+                for u in urls]
+
+    def _read_draft(self, refs: list[_CatalogRef]) -> None:
+        """Read these catalogs and those nested in them, nearest first."""
+        read = 0  # per call, so that much nesting in one place never hides what another has
+        queue = deque(refs)
+        while queue:
+            ref = queue.popleft()
+            url = ref.entry.url
+            label = f"nested catalog {_shown(ref.entry.identifier)!r}" if ref.depth else "linked catalog"
+            look = Look("ai-catalog", label, url or ref.parent.source, ref.route, embedded=url is None,
+                        parent=ref.parent)
+            if url is not None and not self._may_fetch(look):
+                continue
+            if read >= MAX_DRAFT_CATALOGS:
+                look.note = f"this and {len(queue)} more not read: the limit is {MAX_DRAFT_CATALOGS}"
+                self.looks.append(look)
+                return
+            read += 1
+            if url is None:
+                look.data = ref.entry.data
+                self.looks.append(look)
+            else:
+                self._fetch(look, CATALOG_MEDIA_TYPE)
+                if look.got is None or not look.got.ok:
+                    continue
+                # A link can point at anything, so the specification asks for a JSON media type there.
+                ctype = base_type(look.got.content_type)
+                if ref.depth == 0 and ctype != "application/json" and not ctype.endswith("+json"):
+                    look.note = f"not an AI Catalog: served as {ctype or 'no Content-Type'}"
+            look.note = look.note or _draft_catalog_problem(look.data)
+            if look.note:
+                continue
+            self._read_cards(look)
+            nested = self._nested(look, ref.route, ref.depth + 1)
+            if nested and ref.depth >= MAX_CATALOG_DEPTH:
+                self.looks.append(Look("ai-catalog", f"{len(nested)} catalog(s) nested in it", look.source, ref.route,
+                                       note=f"not read: the limit is {MAX_CATALOG_DEPTH} levels deep"))
+                continue
+            queue.extend(nested)
+
+
+def _cards_by_route(looks: list[Look]) -> dict[str, list[Look]]:
+    """The cards each route leads to, including through a document that another route had already read."""
+    read = {look.source: look for look in reversed(looks)
+            if look.got is not None and look.kind != "page"}
+    below: dict[int, list[Look]] = {}
+    for look in looks:
+        below.setdefault(id(look.parent), []).append(look)
+    out: dict[str, list[Look]] = {}
+
+    def follow(look: Look, route: str, seen: set[int]) -> None:
+        if look.note == _ALREADY_READ and look.source in read:
+            look = read[look.source]
+        if id(look) in seen:
+            return
+        seen.add(id(look))
+        if look.card is not None:
+            out.setdefault(route, []).append(look)
+        for child in below.get(id(look), []):
+            # MCP does not follow nested catalogs.
+            if route != MCP_ROUTE or not child.draft:
+                follow(child, route, seen)
+
+    seen_on: dict[str, set[int]] = {}
+    for look in looks:
+        root = look.parent is None or look.parent.kind == "page" or (look.draft and not look.parent.draft)
+        if root and look.kind != "page":
+            follow(look, look.draft, seen_on.setdefault(look.draft, set()))
+    return out
+
+
+def front_page_for(url: str) -> str:
+    p = urlsplit(url)
+    return urlunsplit((p.scheme, p.netloc, "/", "", ""))
 
 
 # ── the whole report ───────────────────────────────────────────────────
@@ -509,70 +785,95 @@ class CardReport:
     card: dict[str, Any] | None = None  # the card that describes the endpoint
     card_url: str | None = None  # where it came from; None when inlined in a catalog
     referrer: str | None = None  # the document it came from: card_url, or the catalog's URL
+    draft: str = ""  # the draft ai-catalog route that led to it; empty for MCP's own locations
     found: bool = False  # a card or a catalog was fetched
+    looks: list[Look] = field(default_factory=list)  # every place looked at
+
+    def use(self, look: Look, route: str) -> None:
+        self.card, self.referrer, self.draft = look.card, look.source, route
+        self.card_url = None if look.embedded else look.source
 
 
 def _accept(media_type: str) -> str:
     return f"{media_type}, application/json;q=0.9"
 
 
-def _fetch_card(log: DiagnosticLog, fetcher: JsonFetcher, url: str, rep: CardReport, label: str) -> Any:
-    got = fetcher.get(url, {"Accept": _accept(CARD_MEDIA_TYPE)})
-    rep.lines.append(f"{bold(label)}: {sanitize(url)} → {got.describe()}")
-    if not got.ok:
-        return None
-    rep.found = True
-    check_http(log, got, label, CARD_MEDIA_TYPE, card=True)
-    line = check_revalidation(log, fetcher, got, _accept(CARD_MEDIA_TYPE))
-    if line:
-        rep.lines.append(line)
-    rep.lines.append(safe_json(got.data))
-    check_card(log, got.data, what=label, card_url=url)
-    return got.data
+def _lists(look: Look, url: str) -> bool:
+    return look.card is not None and matching_remote(look.card, url) is not None
 
 
-def report(log: DiagnosticLog, fetcher: JsonFetcher, mcp_url: str, live: Live | None = None) -> CardReport:
-    """Fetch and check the endpoint's card and its origin's AI Catalog."""
-    rep = CardReport()
-    card_url = card_url_for(mcp_url)
-    data = _fetch_card(log, fetcher, card_url, rep, "server card")
-    if isinstance(data, dict):
-        rep.card, rep.card_url, rep.referrer = data, card_url, card_url
+def _draft_heading() -> str:
+    return f"Draft {AI_CATALOG_SPEC} routes, which are not part of MCP:"
 
-    catalog_url = catalog_url_for(mcp_url)
-    got = fetcher.get(catalog_url, {"Accept": _accept(CATALOG_MEDIA_TYPE)})
-    rep.lines.append(f"{bold('AI catalog')}: {sanitize(catalog_url)} → {got.describe()}")
-    if got.ok:
-        rep.found = True
-        check_http(log, got, "AI catalog", CATALOG_MEDIA_TYPE, card=False)
-        rep.lines.append(safe_json(got.data))
-        fetched = 0
-        for entry in check_catalog(log, got.data):
-            label = f"catalog card {_shown(entry.identifier)!r}"
-            if entry.url is None:
-                rep.lines.append(f"{bold(label)}: inline")
-                check_card(log, entry.data, what=label, card_url=None, referrer=catalog_url)
-                data = entry.data
-            elif entry.url == card_url:
-                rep.lines.append(f"{bold(label)}: {sanitize(entry.url)} (the server card above)")
-                continue
-            elif not same_origin(entry.url, catalog_url):
-                rep.lines.append(f"{bold(label)}: {sanitize(entry.url)} " + dim("(another origin; not fetched)"))
-                continue
-            elif fetched >= MAX_CATALOG_CARDS:
-                rep.lines.append(f"{bold(label)}: {sanitize(entry.url)} " + dim("(not fetched: too many entries)"))
-                continue
-            else:
-                fetched += 1
-                data = _fetch_card(log, fetcher, entry.url, rep, label)
-            if rep.card is None and isinstance(data, dict) and matching_remote(data, mcp_url) is not None:
-                rep.card, rep.card_url, rep.referrer = data, entry.url, entry.url or catalog_url
 
+def _add_draft_findings(log: DiagnosticLog, found: DiagnosticLog) -> None:
+    """Keep what was seen on a draft route, as notes: MCP does not hold a server to it."""
+    for f in found:
+        log.note(f.code, f"draft {AI_CATALOG_SPEC} route: {f.message}", f.spec_ref)
+
+
+def _report_look(log: DiagnosticLog, draft_log: DiagnosticLog, fetcher: JsonFetcher, look: Look) -> list[str]:
+    """Report one place looked at, with the findings about the document there."""
+    if look.draft:
+        log = draft_log
+    where = f"in {sanitize(look.source)}" if look.embedded else sanitize(look.source)
+    lines = [f"{bold(look.label)}: {where} → {look.result()}"]
+    if look.kind == "page" or look.data is None:
+        return lines
+    card = look.kind == "server-card"
+    media_type = CARD_MEDIA_TYPE if card else CATALOG_MEDIA_TYPE
+    if look.got is not None:
+        check_http(log, look.got, look.label, media_type, card=card)
+        again = check_revalidation(log, fetcher, look.got, _accept(media_type)) if card else None
+        if again:
+            lines.append(again)
+        lines.append(safe_json(look.data))
+    # An embedded document is already shown, as part of the one that holds it.
+    if card:
+        check_card(log, look.data, what=look.label, card_url=None if look.embedded else look.source,
+                   referrer=look.source)
+    elif not look.note:
+        check_catalog(log, look.data)
+        check_catalog(draft_log, look.data, CATALOG_MEDIA_TYPE)  # MCP says nothing about nested catalogs
+    return lines
+
+
+def report(log: DiagnosticLog, fetcher: JsonFetcher, mcp_url: str, live: Live | None = None, *,
+           prefer_ai_catalog: bool = False) -> CardReport:
+    """Fetch and check every card and catalog that can be found for the endpoint."""
+    rep = CardReport(looks=_Survey(fetcher, mcp_url).run())
+    rep.found = any(look.found for look in rep.looks)
+    draft_log = DiagnosticLog()
+    headed = False
+    for look in rep.looks:
+        if look.draft and not headed:
+            rep.lines.append(bold(_draft_heading()))
+            headed = True
+        rep.lines += _report_look(log, draft_log, fetcher, look)
+
+    # The endpoint's own card describes it even when no remote matches; others must list it.
+    by_route = _cards_by_route(rep.looks)
+    own = card_url_for(mcp_url)
+    describing = {route: [look for look in looks if look.source == own or _lists(look, mcp_url)]
+                  for route, looks in by_route.items()}
+    for route in route_order(prefer_ai_catalog):
+        if describing.get(route):
+            rep.use(describing[route][0], route)
+            break
     if rep.card is not None:
-        rep.lines.append(bold("Connecting, according to the card:"))
-        rep.lines += describe_remotes(log, rep.card, mcp_url)
+        # A card that MCP's own locations also give is held to MCP's rules, whatever led to it.
+        used_log = log if any(look.card is rep.card for look in by_route.get(MCP_ROUTE, [])) else draft_log
+        via = f" (found by a draft {AI_CATALOG_SPEC} route: {rep.draft})" if rep.draft else ""
+        rep.lines.append(bold(f"Connecting, according to the card{via}:"))
+        rep.lines += describe_remotes(used_log, rep.card, mcp_url)
         if live is not None:
-            compare_live(log, rep.card, mcp_url, live)
+            compare_live(used_log, rep.card, mcp_url, live)
+        for route in by_route:
+            if not describing[route]:
+                log.note("ai-catalog-routes-differ",
+                         f"{_route_name(route)} gave only cards that do not list {sanitize(mcp_url)}, "
+                         f"unlike {_route_name(rep.draft)}", AI_CATALOG_SPEC)
+    _add_draft_findings(log, draft_log)
     return rep
 
 
@@ -589,17 +890,13 @@ def wants_discovery(url: str) -> bool:
     return p.scheme in ("http", "https") and p.path in ("", "/") and not p.query
 
 
-def catalog_urls_for(url: str) -> list[str]:
-    """Where to look for the origin's AI Catalogs, in order; a list so other locations can join it."""
-    return [catalog_url_for(url)]
-
-
 @dataclass(frozen=True)
 class FoundCard:
     label: str  # how the user knows it: its name, else the catalog identifier
     source: str  # the URL it was read from (a catalog, for an inline card)
     card: dict[str, Any]
-    inline: bool = False  # embedded in the catalog at source
+    draft: str = ""  # the draft ai-catalog route that led to it; empty for MCP's own locations
+    look: Look | None = None
 
 
 @dataclass
@@ -609,16 +906,20 @@ class Discovery:
     candidates: list[tuple[str, str]] = field(default_factory=list)  # (url, card label) when ambiguous
     found: bool = False  # a card or catalog was read
     chosen: FoundCard | None = None  # the card that lists url, when one does
-    own: FoundCard | None = None  # the card at `<typed url>/server-card`, which /server-card reports even unmatched
+    looks: list[Look] = field(default_factory=list)  # every place looked at
 
     def card_report(self) -> CardReport:
         """What was learnt, in the shape /server-card keeps, so /features and /icon need not fetch again."""
-        rep = CardReport(found=self.found)
-        # With nothing chosen, url is still the typed one, so its own card is the one /server-card would keep.
-        fc = self.chosen or self.own
-        if fc is not None:
-            rep.card, rep.referrer = fc.card, fc.source
-            rep.card_url = None if fc.inline else fc.source
+        rep = CardReport(found=self.found, looks=self.looks)
+        if self.chosen is not None and self.chosen.look is not None:
+            rep.use(self.chosen.look, self.chosen.draft)
+        else:
+            # With nothing chosen, url is still the typed one, so its own card is the one /server-card would keep.
+            own = card_url_for(self.url)
+            for look in self.looks:
+                if look.source == own and look.card is not None:
+                    rep.use(look, look.draft)
+                    break
         return rep
 
     @property
@@ -628,54 +929,7 @@ class Discovery:
 
 def _card_label(card: dict[str, Any], fallback: str) -> str:
     name = card.get("name")
-    return _shown(name) if isinstance(name, str) and name else _shown(fallback)
-
-
-def gather_cards(fetcher: JsonFetcher, url: str) -> tuple[list[FoundCard], list[str], bool]:
-    """The cards for url's origin, without findings: `<url>/server-card`, then catalog entries on the same origin.
-
-    Also returns whether any card or catalog was there at all."""
-    cards: list[FoundCard] = []
-    lines: list[str] = []
-    card_url = card_url_for(url)
-    got = fetcher.get(card_url, {"Accept": _accept(CARD_MEDIA_TYPE)})
-    lines.append(f"  server card {sanitize(card_url)} → {got.describe()}")
-    found = got.ok
-    if got.ok and isinstance(got.data, dict):
-        data = cast("dict[str, Any]", got.data)
-        cards.append(FoundCard(_card_label(data, card_url), card_url, data))
-    seen = {card_url}
-    for catalog_url in catalog_urls_for(url):
-        got = fetcher.get(catalog_url, {"Accept": _accept(CATALOG_MEDIA_TYPE)})
-        lines.append(f"  AI catalog {sanitize(catalog_url)} → {got.describe()}")
-        if not got.ok:
-            continue
-        found = True
-        fetched = 0
-        # Malformed entries are reported by --server-card; here they are just skipped.
-        for entry in check_catalog(DiagnosticLog(), got.data):
-            if entry.url is None:
-                if isinstance(entry.data, dict):
-                    data = cast("dict[str, Any]", entry.data)
-                    cards.append(FoundCard(_card_label(data, entry.identifier), catalog_url, data, inline=True))
-                continue
-            if entry.url in seen:
-                continue
-            seen.add(entry.url)
-            if not same_origin(entry.url, url):
-                lines.append(f"  catalog card {sanitize(entry.url)} " + dim("(another origin; not fetched)"))
-                continue
-            if fetched >= MAX_CATALOG_CARDS:
-                lines.append(f"  catalog card {sanitize(entry.url)} " + dim("(not fetched: too many entries)"))
-                continue
-            fetched += 1
-            card = fetcher.get(entry.url, {"Accept": _accept(CARD_MEDIA_TYPE)})
-            if card.ok and isinstance(card.data, dict):
-                data = cast("dict[str, Any]", card.data)
-                cards.append(FoundCard(_card_label(data, entry.identifier), entry.url, data))
-            else:
-                lines.append(f"  catalog card {sanitize(entry.url)} → {card.describe()}")
-    return cards, lines, found
+    return _shown(name) if isinstance(name, str) and name else fallback
 
 
 def choose_endpoint(cards: list[FoundCard], url: str, *, transport: str = "streamable-http") -> Discovery:
@@ -717,17 +971,44 @@ def choose_endpoint(cards: list[FoundCard], url: str, *, transport: str = "strea
     if len(distinct) == 1 or len(by_card) == 1:
         fc, urls = by_card[0]
         disc.url, disc.chosen = urls[0], fc
-        disc.lines.append(f"  using {sanitize(disc.url)} ({fc.label}, from {sanitize(fc.source)})")
+        via = f"; found by a draft {AI_CATALOG_SPEC} route: {fc.draft}" if fc.draft else ""
+        disc.lines.append(f"  using {sanitize(disc.url)} ({fc.label}, from {sanitize(fc.source)}{via})")
         return disc
     disc.candidates = list(distinct.values())
     return disc
 
 
-def discover_endpoint(fetcher: JsonFetcher, url: str, *, transport: str = "streamable-http") -> Discovery:
-    cards, lines, found = gather_cards(fetcher, url)
-    disc = choose_endpoint(cards, url, transport=transport)
-    disc.lines[:0] = lines
-    disc.found = found
-    if cards and cards[0].source == card_url_for(url):
-        disc.own = cards[0]
+def discover_endpoint(fetcher: JsonFetcher, url: str, *, transport: str = "streamable-http",
+                      prefer_ai_catalog: bool = False) -> Discovery:
+    """Look everywhere for cards, then use the earliest route, by route_order(), that names an endpoint.
+
+    A later route that names something else is reported and changes nothing.
+    """
+    looks = _Survey(fetcher, url).run()
+    lines: list[str] = []
+    headed = False
+    for look in looks:
+        if look.draft and not headed:
+            lines.append(f"  {_draft_heading()}")
+            headed = True
+        where = f"in {sanitize(look.source)}" if look.embedded else sanitize(look.source)
+        lines.append(f"  {look.label} {where} → {look.result()}")
+    by_route = _cards_by_route(looks)
+    disc: Discovery | None = None
+    for route in route_order(prefer_ai_catalog):
+        cards = [FoundCard(_card_label(look.card, look.label), look.source, look.card, route, look)
+                 for look in by_route.get(route, []) if look.card is not None]
+        got = choose_endpoint(cards, url, transport=transport)
+        named = [got.url] if got.chosen else [u for u, _ in got.candidates]
+        if disc is None:
+            lines += got.lines
+            if named:
+                disc = got
+        elif disc.chosen is not None and named and not any(matching_remote(fc.card, disc.url) is not None
+                                                           for fc in cards):
+            lines.append(f"  {_route_name(route)} gave {', '.join(sanitize(u) for u in named)} instead "
+                         + dim(f"(not used: {_route_name(disc.chosen.draft)} has precedence)"))
+    disc = disc or Discovery(url)
+    disc.lines, disc.looks = lines, looks
+    disc.found = any(look.found for look in looks)
     return disc

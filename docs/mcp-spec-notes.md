@@ -153,6 +153,14 @@ and the two transport pages:
     URL template, headers, variables and `supportedProtocolVersions`.
     They do not list tools.
   - When a card and `server/discover` disagree, `server/discover` wins.
+- **Draft, not in MCP:** the
+  [ai-catalog specification](https://github.com/Agent-Card/ai-catalog/blob/main/specification/ai-catalog.md)
+  owns the catalog format MCP refers to.  It is v0.9, a release candidate
+  for v1.0, and MCP has not adopted it (checked 2026-12-23).  Only it defines:
+  - a `Link` header (RFC 8288) with `rel="ai-catalog"` on any response;
+  - an HTML `<link rel="ai-catalog">` in a page's head;
+  - entries of type `application/ai-catalog+json`: catalogs nested in
+    catalogs, with a recommended depth limit of 4.
 - **There is no official `/.well-known/mcp`.**
   - Earlier versions of these notes cited proposals for it (SEP-1649,
     SEP-1960) and for DNS discovery (SEP-1959). Those were superseded by

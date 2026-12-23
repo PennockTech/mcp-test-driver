@@ -59,6 +59,11 @@ def url_allowed(url: str) -> str | None:
     return f"refusing to fetch {sanitize(url)}: only https (or http to loopback) is allowed"
 
 
+def base_type(content_type: str) -> str:
+    """The media type in a Content-Type, without its parameters."""
+    return content_type.split(";")[0].strip().lower()
+
+
 def well_formed(url: str) -> bool:
     """Whether url parses: urlsplit() and .port raise ValueError on "https://[x" and "https://h:99999"."""
     try:
@@ -99,8 +104,12 @@ class JsonFetcher:
         return got
 
     def get_bytes(self, url: str, headers: dict[str, str] | None = None, *,
-                  max_bytes: int = MAX_METADATA_BYTES) -> Fetched:
-        """GET without interpreting the body; 304 is a normal answer, not a redirect."""
+                  max_bytes: int = MAX_METADATA_BYTES, body_types: tuple[str, ...] | None = None) -> Fetched:
+        """GET without interpreting the body; 304 is a normal answer, not a redirect.
+
+        With body_types, a body of any other media type is left unread: a
+        GET on an MCP endpoint may answer with an event stream that never ends.
+        """
         reason = url_allowed(url)
         if reason:
             return Fetched(url, None, error=reason)
@@ -110,10 +119,14 @@ class JsonFetcher:
             return Fetched(url, None, error=f"fetch failed: {_reason(self._pool, url, e)}")
         try:
             ctype = resp.headers.get("Content-Type", "")
-            hdrs = {k.lower(): v for k, v in resp.headers.items()}
+            # Merged, because a header such as Link may be sent more than once.
+            hdrs = {k.lower(): v for k, v in resp.headers.itermerged()}
             if 300 <= resp.status < 400 and resp.status != 304:
                 return Fetched(url, resp.status, error=f"redirect to {resp.headers.get('Location', '?')} not followed",
                                content_type=ctype, headers=hdrs)
+            if body_types is not None and base_type(ctype) not in body_types:
+                resp.close()  # unread, so the connection cannot be used again
+                return Fetched(url, resp.status, content_type=ctype, headers=hdrs)
             try:
                 body = resp.read(max_bytes + 1)
             except urllib3.exceptions.HTTPError as e:  # it stalled, or ended early

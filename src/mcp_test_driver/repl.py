@@ -150,6 +150,7 @@ class Repl:
         self._fetcher: JsonFetcher | None = None
         # The last /server-card report, so /icon can list the card's icons.
         self.server_card: CardReport | None = None
+        self.prefer_ai_catalog = False  # --prefer-ai-catalog, for /server-card
         self.cache = cache if cache is not None else SessionCache.build(session)
         self.trace_enabled = session.transport.trace
         self.last_response: dict[str, Any] | None = None

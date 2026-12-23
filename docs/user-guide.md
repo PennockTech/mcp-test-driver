@@ -264,8 +264,24 @@ disagreement is a finding.
 Findings cover the card's schema, its media type, CORS and caching
 headers (including a conditional GET that should get `304`), secrets or
 private endpoints published in it, its icons, and catalog entries.
-Cards linked from the catalog are fetched only from the catalog's own
+Cards linked from a catalog are fetched only from the catalog's own
 origin.
+
+Both commands, and the start-up look below, also follow routes that are
+**not part of MCP**, only of the draft
+[ai-catalog specification](https://github.com/Agent-Card/ai-catalog)
+(v0.9): catalogs nested in the well-known one, up to 4 deep, and catalogs
+that the URL's own page or the site's front page names in a `Link` header
+or an HTML `<link>` element with `rel="ai-catalog"`.  Everything found is
+reported, with these marked as draft and their findings only notes; a
+client that follows only MCP will not see them.
+
+The card used is from the earliest of these that names an endpoint:
+MCP's own locations, then nested catalogs, the `Link` header, the HTML
+`<link>`.  `--prefer-ai-catalog` takes the draft's order instead: header,
+HTML, MCP's own locations, nested catalogs.  The default may change if
+MCP adopts the ai-catalog specification; `--no-prefer-ai-catalog` pins
+today's order.
 
 **A URL with no path**, such as `https://example.com`, is checked
 against these documents before connecting.  If a card lists that URL,

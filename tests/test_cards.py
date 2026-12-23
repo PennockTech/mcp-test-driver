@@ -477,3 +477,238 @@ class TestDiscoverCli:
             assert transport.net is args.net and args.net.pins.pinned("localhost") == pinned
         finally:
             transport.close()
+
+
+def _catalog(*entries: dict[str, Any], version: Any = "0.9") -> dict[str, Any]:
+    return {"specVersion": version, "entries": list(entries)}
+
+
+def _card_entry(srv: Any, name: str = "weather", path: str = "/mcp") -> dict[str, Any]:
+    return {"identifier": f"urn:air:example.com:{name}", "type": cards.CARD_MEDIA_TYPE,
+            "data": _card(name=f"com.example/{name}",
+                          remotes=[{"type": "streamable-http", "url": f"{srv.origin}{path}"}])}
+
+
+def _nested(**content: Any) -> dict[str, Any]:
+    return {"identifier": "urn:air:example.com:more", "type": cards.CATALOG_MEDIA_TYPE, **content}
+
+
+def _page(html: str = "", link: str | None = None, **over: Any) -> dict[str, Any]:
+    headers = [["Content-Type", "text/html; charset=utf-8"]] + ([["Link", link]] if link else [])
+    return {"body": html, "headers": headers, **over}
+
+
+def _gets(srv: Any) -> list[str]:
+    return [p for (m, p, _, _) in srv.requests if m == "GET"]
+
+
+WELL_KNOWN = "/.well-known/ai-catalog.json"
+MCP_ROUTES = ["/server-card", WELL_KNOWN]
+HEADER = '</ai.json>; rel="ai-catalog"'
+ELEMENT = '<!DOCTYPE html><html><head><title>x</title><link rel="ai-catalog" href="ai.json"></head></html>'
+
+
+class TestDraftRoutes:
+    """What only the ai-catalog specification defines: always looked at, used only when MCP's routes give nothing (0023)."""
+
+    @staticmethod
+    def _run(srv: Any, **scenario: Any) -> tuple[cards.Discovery, str]:
+        srv.scenario.update(scenario)
+        d = cards.discover_endpoint(JsonFetcher(), srv.origin)
+        return d, "\n".join(d.lines)
+
+    @pytest.mark.parametrize("page, route", [
+        (_page(link=HEADER), "Link header"),
+        (_page(link=HEADER, status=404), "Link header"),
+        (_page(ELEMENT), "HTML link element"),
+        (_page(ELEMENT, link=HEADER), "Link header"),  # both name it; it is read once
+    ])
+    def test_linked_catalog(self, fake_http, page: dict[str, Any], route: str) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        d, text = self._run(srv, pages={"/": page}, documents={"/ai.json": _catalog(_card_entry(srv))})
+        assert d.url == srv.url and d.found
+        assert f"draft ai-catalog v0.9 route: {route}" in text and "not part of MCP" in text
+        assert ("already read" in text) is (ELEMENT == page["body"] and "Link" in dict(page["headers"]))
+        assert _gets(srv) == [*MCP_ROUTES, "/", "/ai.json"]
+        rep = d.card_report()  # kept for /features and /icon
+        assert rep.card is not None and rep.referrer == f"{srv.origin}/ai.json"
+
+    def test_repeated_link_headers(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        page = {"status": 405, "headers": [["Link", "</style.css>; rel=preload"], ["Link", HEADER]]}
+        d, _ = self._run(srv, pages={"/": page}, documents={"/ai.json": _catalog(_card_entry(srv))})
+        assert d.url == srv.url
+
+    def test_mcp_routes_win_and_all_are_read(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        d, text = self._run(srv, pages={"/": _page(link=HEADER)}, documents={
+            WELL_KNOWN: _catalog(_card_entry(srv), _nested(url=f"{srv.origin}/more.json")),
+            "/more.json": _catalog(_card_entry(srv)),
+            "/ai.json": _catalog(_card_entry(srv, "other", "/other"))})
+        assert d.url == srv.url and not d.ambiguous and "using" in text and "route:" not in text
+        assert _gets(srv) == [*MCP_ROUTES, "/more.json", "/", "/ai.json"]
+        # The nested catalog agrees; the linked one does not, which is said and changes nothing.
+        assert f"the draft Link header gave {srv.origin}/other instead" in text and text.count("instead") == 1
+
+    def test_header_and_html_may_disagree(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        d, text = self._run(srv, pages={"/": _page(ELEMENT.replace("ai.json", "b.json"), link=HEADER)}, documents={
+            "/ai.json": _catalog(_card_entry(srv)), "/b.json": _catalog(_card_entry(srv, "b", "/b"))})
+        assert d.url == srv.url and f"the draft HTML link element gave {srv.origin}/b instead" in text
+
+    @pytest.mark.parametrize("inline", [True, False])
+    def test_nested_in_the_well_known_catalog(self, fake_http, inline: bool) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        inner = _catalog(_card_entry(srv))
+        nested = _nested(data=inner) if inline else _nested(url=f"{srv.origin}/more.json")
+        d, text = self._run(srv, pages={"/": _page(link=HEADER)},
+                            documents={WELL_KNOWN: _catalog(nested), "/more.json": inner})
+        assert d.url == srv.url and "route: nested catalog" in text
+        assert "/" in _gets(srv)
+
+    def test_several_servers_are_not_guessed(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        d, _ = self._run(srv, documents={WELL_KNOWN: _catalog(
+            _nested(data=_catalog(_card_entry(srv, "one", "/one"))),
+            _nested(data=_catalog(_card_entry(srv, "two", "/two"))))})
+        assert d.ambiguous and d.url == srv.origin
+
+    @pytest.mark.parametrize("levels, reached", [(cards.MAX_CATALOG_DEPTH, True), (cards.MAX_CATALOG_DEPTH + 1, False)])
+    def test_depth_limit(self, fake_http, levels: int, reached: bool) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        doc = _catalog(_card_entry(srv))
+        for _ in range(levels):
+            doc = _catalog(_nested(data=doc))
+        d, text = self._run(srv, documents={WELL_KNOWN: doc})
+        assert (d.url == srv.url) is reached
+        assert ("limit is 4 levels deep" in text) is not reached
+
+    def test_circular_catalogs_are_read_once(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        d, text = self._run(srv, documents={
+            WELL_KNOWN: _catalog(_nested(url=f"{srv.origin}/a.json")),
+            "/a.json": _catalog(_nested(url=f"{srv.origin}/b.json")),
+            "/b.json": _catalog(_nested(url=f"{srv.origin}/a.json"), _nested(url=f"{srv.origin}{WELL_KNOWN}"))})
+        assert d.url == srv.origin and text.count("already read") == 2
+        assert _gets(srv) == [*MCP_ROUTES, "/a.json", "/b.json", "/"]
+
+    def test_catalog_count_is_limited(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        many = [_nested(url=f"{srv.origin}/{n}.json") for n in range(cards.MAX_DRAFT_CATALOGS + 5)]
+        _, text = self._run(srv, documents={WELL_KNOWN: _catalog(*many)})
+        assert "this and 4 more not read" in text
+        assert len(_gets(srv)) == len(MCP_ROUTES) + cards.MAX_DRAFT_CATALOGS + 1
+
+    def test_never_leaves_the_origin(self, fake_http) -> None:  # noqa: ANN001
+        srv, other = fake_http({}), fake_http({})
+        d, text = self._run(srv, pages={"/": _page(link=f'<{other.origin}/ai.json>; rel="ai-catalog"')},
+                            documents={WELL_KNOWN: _catalog(_nested(url=f"{other.origin}/ai.json"))})
+        assert d.url == srv.origin and "another origin; not fetched" in text
+        assert not other.requests
+
+    @pytest.mark.parametrize("doc, ctype, why", [
+        ({"entries": []}, "application/json", "no valid specVersion"),
+        (_catalog(version="1"), "application/json", "no valid specVersion"),
+        (["no"], "application/json", "no valid specVersion"),
+        (_catalog(version="2.0"), "application/json", "newer than this driver knows"),
+        (_catalog(version="0.9"), "text/plain", "served as text/plain"),
+    ])
+    def test_linked_document_must_be_a_catalog(self, fake_http, doc: Any, ctype: str, why: str) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        if isinstance(doc, dict):
+            doc = {**doc, "entries": [_card_entry(srv)]}
+        d, text = self._run(srv, pages={"/": _page(link=HEADER)}, documents={"/ai.json": doc},
+                            document_headers={"/ai.json": {"Content-Type": ctype}})
+        assert d.url == srv.origin and not d.found and why in text
+
+    def test_redirect_is_not_followed(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        _, text = self._run(srv, pages={"/": {"status": 302, "headers": [["Location", "/home"]]}, "/home": _page(ELEMENT)})
+        assert "redirect to /home not followed" in text and "/home" not in _gets(srv)
+
+    def test_event_stream_is_not_read(self, fake_http) -> None:  # noqa: ANN001
+        # An MCP endpoint at the root may answer GET with a stream that never ends.
+        srv = fake_http({})
+        page = {"headers": [["Content-Type", "text/event-stream"], ["Link", HEADER]], "stall": True}
+        d, _ = self._run(srv, pages={"/": page}, documents={"/ai.json": _catalog(_card_entry(srv))})
+        assert d.url == srv.url
+
+    def test_cli_connects_and_sends_no_credentials(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS, "mcp_paths": ["/mcp"], "require_bearer": "s3cr3t"})
+        srv.scenario["pages"] = {"/": _page(ELEMENT)}
+        srv.scenario["documents"] = {"/ai.json": _catalog(_card_entry(srv))}
+        r = _cli("--quiet", "--no-trace", "--header", "Authorization: Bearer s3cr3t", "-c", "/list", "-c", "/features",
+                 srv.origin)
+        assert r.returncode == 0, r.stderr
+        assert f"using {srv.url}" in r.stderr and "not part of MCP" in r.stderr
+        assert TestDiscoverCli._card_status(r.stdout) == "yes"
+        looked = [h for (m, p, h, _) in srv.requests if m == "GET" and p in (*MCP_ROUTES, "/", "/ai.json")]
+        assert len(looked) == 4 and not any("Authorization" in h for h in looked)
+
+    def test_report_covers_every_route(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        bad = _card_entry(srv, "other", "/other")
+        bad["data"]["name"] = "no slash"
+        srv.scenario["documents"] = {
+            "/mcp/server-card": _card(remotes=[{"type": "streamable-http", "url": srv.url}]),
+            WELL_KNOWN: _catalog(_nested(data=_catalog(_card_entry(srv)))), "/ai.json": _catalog(bad)}
+        srv.scenario["document_headers"] = {"/mcp/server-card": GOOD_HEADERS}
+        srv.scenario["pages"] = {"/": _page(link=HEADER)}
+        r = _cli("--server-card", "--json", srv.url)
+        doc = json.loads(r.stdout)
+        # The bad name was found by a draft route, so it is a note and not a failure.
+        assert r.returncode == 0 and doc["result"] == "pass"
+        noted = {f["code"]: f for f in doc["findings"] if f["message"].startswith("draft ai-catalog v0.9 route: ")}
+        assert noted["server-card-name"]["level"] == "info"
+        assert "ai-catalog-routes-differ" in {f["code"] for f in doc["findings"]}
+        assert doc["card_url"] == f"{srv.url}/server-card" and doc["card_draft_route"] is None
+        assert [(d["kind"], d["draft_route"]) for d in doc["documents"]] == [
+            ("server-card", None), ("ai-catalog", None), ("ai-catalog", "nested catalog"),
+            ("server-card", "nested catalog"), ("page", "page links"), ("page", "page links"),
+            ("ai-catalog", "Link header"), ("server-card", "Link header")]
+
+    @pytest.mark.parametrize("flags, path, route", [
+        ([], "/mcp", None), (["--no-prefer-ai-catalog"], "/mcp", None),
+        (["--prefer-ai-catalog"], "/linked", "Link header"),
+    ])
+    def test_preference_flag(self, fake_http, flags: list[str], path: str, route: str | None) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS, "pages": {"/": _page(link=HEADER)}})
+        srv.scenario["documents"] = {WELL_KNOWN: _catalog(_card_entry(srv)),
+                                     "/ai.json": _catalog(_card_entry(srv, "linked", "/linked"))}
+        r = _cli("--quiet", "--no-trace", *flags, "-c", "/list", srv.origin)
+        assert r.returncode == 0, r.stderr
+        assert f"using {srv.origin}{path} " in r.stderr and "has precedence" in r.stderr
+        # Both list the endpoint here, so --server-card shows whose card is used.
+        srv.scenario["documents"]["/ai.json"] = _catalog(_card_entry(srv, "linked"))
+        doc = json.loads(_cli("--server-card", "--json", *flags, srv.url).stdout)
+        assert doc["card_draft_route"] == route
+
+    @pytest.mark.parametrize("target", ["/more.json", WELL_KNOWN])
+    def test_preferred_link_to_a_document_already_read(self, fake_http, target: str) -> None:  # noqa: ANN001
+        # Reading order must not matter: the header's catalog was read first by another route.
+        srv = fake_http({})
+        srv.scenario["pages"] = {"/": _page(ELEMENT, link=f'<{target}>; rel="ai-catalog"')}
+        srv.scenario["documents"] = {
+            WELL_KNOWN: _catalog(_card_entry(srv), _nested(url=f"{srv.origin}/more.json")),
+            "/more.json": _catalog(_card_entry(srv, "more", "/more")),
+            "/ai.json": _catalog(_card_entry(srv, "html", "/html"))}
+        d = cards.discover_endpoint(JsonFetcher(), srv.origin, prefer_ai_catalog=True)
+        assert cards.discover_endpoint(JsonFetcher(), srv.origin).url == srv.url
+        if target == WELL_KNOWN:  # linked, so all of it counts, what is nested in it too
+            assert [u for u, _ in d.candidates] == [srv.url, f"{srv.origin}/more"]
+        else:
+            assert d.url == f"{srv.origin}/more" and d.chosen is not None and d.chosen.draft == "Link header"
+
+    def test_report_uses_a_draft_card_when_it_is_the_only_one(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"pages": {"/": _page(ELEMENT)}})
+        srv.scenario["documents"] = {"/ai.json": _catalog(_card_entry(srv))}
+        r = _cli("--server-card", srv.url)
+        assert r.returncode == 0, r.stdout
+        assert "not part of MCP" in r.stdout and "route: HTML link element" in r.stdout
+        assert "← this endpoint" in r.stdout
+
+    def test_no_discover_skips_them(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS, "pages": {"/": _page(link=HEADER)}})
+        r = _cli("--quiet", "--no-trace", "--no-discover", "--no-listen", "-c", "/list", srv.origin)
+        assert r.returncode == 0, r.stderr
+        assert _gets(srv) == []

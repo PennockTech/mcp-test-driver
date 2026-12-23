@@ -1,6 +1,6 @@
 # 0022: A URL with no path may move to one endpoint on the same origin, named by its Server Cards
 
-Status: Accepted (2026-12-23)
+Status: Accepted (2026-12-23); draft ways to find a catalog: 0023
 
 ## Context
 
@@ -38,6 +38,6 @@ worse than not choosing: the next step may be logging in to it.
 - Moving within the typed origin gives the server nothing it did not
   already have: the user's headers and token were going to that origin.
 - Other catalog locations (a `Link` header, nested catalogs) can join
-  `cards.catalog_urls_for` later without changing the rule.
+  later without changing the rule; 0023 adds them.
 - Tested by `tests/test_cards.py::TestChooseEndpoint` and
   `TestDiscoverCli`.
