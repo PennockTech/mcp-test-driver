@@ -31,14 +31,15 @@ class Prompter(Protocol):
 class ConsolePrompter:
     """Reads from the terminal with tab-completion switched off."""
 
-    def __init__(self, suspend: Callable[[], Any] | None = None) -> None:
+    def __init__(self, suspend: Callable[[], Any] | None = None, on_resume: Callable[[], str] | None = None) -> None:
         self._suspend = suspend
+        self._on_resume = on_resume
 
     def ask(self, prompt: str) -> str:
         if self._suspend is None:
-            return read_line(prompt)
+            return read_line(prompt, self._on_resume)
         with self._suspend():
-            return read_line(prompt)
+            return read_line(prompt, self._on_resume)
 
 
 class _Abort(Exception):

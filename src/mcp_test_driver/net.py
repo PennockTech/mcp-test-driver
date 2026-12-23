@@ -70,6 +70,12 @@ def redact_url(url: str) -> str:
     return parts._replace(netloc=f"{user}:***@{netloc}").geturl()
 
 
+def bare_url(url: str) -> str:
+    """The URL without the parts that can carry a credential: userinfo, query and fragment."""
+    parts = urlsplit(url)
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="…" if parts.query else "", fragment="").geturl()
+
+
 def _env(environ: Mapping[str, str], name: str) -> tuple[str, str] | None:
     """(variable name, value) for a proxy variable; lowercase wins, as in curl."""
     for var in (name.lower(), name.upper()):

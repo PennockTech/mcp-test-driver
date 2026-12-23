@@ -1,9 +1,12 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""The connection report printed at start-up and by /info: report() gathers it, render_report() prints it."""
+"""The connection report printed at start-up and by /info: report() gathers it, render_report() prints it.
+
+resume_line() is the one-line version, shown when a stopped driver is resumed."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -13,6 +16,7 @@ from .features import Facility, facilities, summary
 from .color import bold, dim, green, yellow
 from .diagnostics import finding_line
 from .messages import JsonObject, as_obj
+from .render import human_duration
 from .sanitize import safe_json, sanitize, sanitize_any
 
 if TYPE_CHECKING:
@@ -97,6 +101,38 @@ def print_report(session: McpSession, cache: SessionCache | None = None,
     data = report(session, cache, server_card)
     data["findings"] = [f.as_dict() for f in session.findings.take_unshown()]
     render_report(data)
+
+
+# Named in the resume line; the first word of any other Authorization value may be the secret.
+_AUTH_SCHEMES = {"basic", "bearer", "digest", "negotiate"}
+
+
+def _brief_auth(session: McpSession) -> str:
+    """The credentials in use, by kind only.  A header that may or may not be one is named."""
+    if session.transport.auth is not None:
+        return session.transport.auth.brief()
+    headers = session.transport.wire.extra_headers
+    for name, value in headers.items():
+        if name.lower() == "authorization":
+            scheme = value.partition(" ")[0].lower()
+            return scheme if scheme in _AUTH_SCHEMES else "Authorization header"
+    return f"none (extra headers: {', '.join(headers)})" if headers else "none"
+
+
+def resume_line(session: McpSession) -> str:
+    """Which session this is, from what we knew before the stop: nothing is asked of the server."""
+    state = session.state
+    target = session.transport.brief()
+    name = " ".join(str(state.server_info.get("name") or "").split())
+    if session.transport.kind == "stdio" and name:  # the command alone is often just "python" or "npx"
+        target = f"{name[:60]} ({target})"
+    if state.connected_at is None:
+        return dim(sanitize(f"Resuming, not connected to {target}"))
+    parts = [f"Resuming MCP session to {target}"]
+    if session.transport.kind != "stdio":
+        parts.append(f"auth: {_brief_auth(session)}")
+    parts += [f"protocol {state.version}", f"connected {human_duration(time.time() - state.connected_at)} ago"]
+    return dim(sanitize(", ".join(parts)))
 
 
 def render_report(data: JsonObject) -> None:

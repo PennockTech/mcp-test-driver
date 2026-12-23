@@ -36,6 +36,9 @@ class MemoryTransport:
     def describe(self) -> str:
         return "memory"
 
+    def brief(self) -> str:
+        return "memory"
+
     def send(self, payload: Any, *, headers: Mapping[str, str] | None = None) -> None:
         self.sent.append(payload)
         if self.responder is not None:

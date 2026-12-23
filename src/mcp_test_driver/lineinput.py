@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from types import FrameType
 
 
@@ -87,14 +87,20 @@ def _wait_for_foreground() -> None:
         signal.raise_signal(signal.SIGTTIN)
 
 
-def read_line(prompt: str) -> str:
-    """`input()`, but usable again after the process is stopped and resumed."""
+def read_line(prompt: str, on_resume: Callable[[], str] | None = None) -> str:
+    """`input()`, but usable again after the process is stopped and resumed.
+
+    on_resume gives a line to show above the prompt when it comes back.
+    """
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return input(prompt)
     from .completion import schedule_restore_input
 
+    resumed = False
     while True:
         _wait_for_foreground()
+        if resumed and on_resume is not None:
+            print(on_resume())
         try:
             with _job_signals_raise():
                 return input(prompt)
@@ -107,3 +113,4 @@ def read_line(prompt: str) -> str:
             # Draw over the old prompt if nothing else was printed meanwhile.
             sys.stdout.write("\r")
             sys.stdout.flush()
+            resumed = True

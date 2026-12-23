@@ -387,8 +387,9 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
     if args.elicitation or args.sampling:
         from .completion import suspend_completion
         from .interactive import ConsolePrompter
+        from .report import resume_line
 
-        prompter = ConsolePrompter(suspend_completion)
+        prompter = ConsolePrompter(suspend_completion, partial(resume_line, session))
         if args.elicitation:
             modes = frozenset(m.strip() for m in args.elicitation.split(","))
             if not modes <= {"form", "url"}:

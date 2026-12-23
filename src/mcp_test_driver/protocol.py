@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -102,12 +103,18 @@ class ServerState:
     # How the transport/era/version were chosen, for the start-up report.
     how_chosen: list[str] = field(default_factory=list)
     initialized: bool = False
+    # When that happened, by the wall clock: a monotonic one stops while a laptop sleeps.
+    connected_at: float | None = None
     # The capabilities we declared in initialize (handshake era).
     client_capabilities: JsonObject = field(default_factory=dict)
 
     @property
     def spec(self) -> versions.SpecVersion:
         return versions.spec_for(self.version)
+
+    def mark_connected(self) -> None:
+        self.initialized = True
+        self.connected_at = time.time()
 
 
 NotificationListener = Callable[[JsonObject], None]
@@ -595,7 +602,7 @@ class McpSession:
             raise ConnectionError("Server returned invalid initialize response")
         self._absorb_initialize(result, offer)
         self.notify("notifications/initialized")
-        self.state.initialized = True
+        self.state.mark_connected()
         return result
 
     def _absorb_initialize(self, result: JsonObject, offer: str) -> None:
@@ -675,7 +682,7 @@ class McpSession:
         self.state.offered = version
         self.state.client_capabilities = self.client_capabilities()
         self.state.how_chosen.append(how)
-        self.state.initialized = True
+        self.state.mark_connected()
         self.apply_wire()
 
     def reset_to_handshake(self) -> None:

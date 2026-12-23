@@ -37,7 +37,7 @@ import urllib3.util
 from ..color import bold_err, eprint, red
 from ..lineinput import leave_job_signals_to_main
 from ..messages import Payload, expand
-from ..net import HttpClient, NetConfig, ProxyConfigError, describe_error, redact_url
+from ..net import HttpClient, NetConfig, ProxyConfigError, bare_url, describe_error, redact_url
 from ..sanitize import sanitize
 from .base import (
     DEFAULT_TIMEOUT,
@@ -167,6 +167,9 @@ class HttpTransport:
 
     def describe(self) -> str:
         return f"Streamable HTTP: {self.url}{self.via()}"
+
+    def brief(self) -> str:
+        return bare_url(self.url)
 
     def base_headers(self) -> dict[str, str]:
         h = dict(self.wire.extra_headers)

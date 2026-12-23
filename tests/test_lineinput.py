@@ -94,7 +94,10 @@ def test_typed_text_and_keys_survive_ctrl_z(driver: Terminal) -> None:
         driver.expect("nosuchtol")
         driver.stop()
         driver.send("fg\r")
-        driver.expect("mcp> nosuchtol")
+        # One line, once per resume, directly above the prompt.
+        shown = driver.expect("mcp> nosuchtol")
+        assert shown.count("Resuming MCP session to fake-server (stdio: ") == 1
+        assert "protocol 2025-11-25, connected " in shown.rstrip().splitlines()[-1]
         # Left, then insert: line editing works, so this is readline and not line mode.
         driver.send("\x1b[Do\r")
         driver.expect("Unknown tool 'nosuchtool'")
@@ -120,7 +123,7 @@ def test_bg_then_fg_keeps_text_and_terminal(driver: Terminal) -> None:
     driver.expect("SHELL> ")
     driver.settle()  # until it has stopped again, as a background job wanting the terminal
     driver.send("fg\r")
-    driver.expect("mcp> nosuchtool")
+    assert driver.expect("mcp> nosuchtool").count("Resuming MCP session") == 1
     driver.send("\r")
     driver.expect("Unknown tool 'nosuchtool'")
     driver.expect("mcp> ")

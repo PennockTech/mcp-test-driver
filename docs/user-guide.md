@@ -15,6 +15,12 @@ Lists the server does not advertise are still fetched on demand, with a
 note.  Capability changes you make at the prompt reach a handshake-era
 server after `/reconnect`.
 
+After Ctrl-Z and `fg`, a line above the prompt says which session this
+is.  It shows what was known before the stop, without asking the server,
+and the time since connecting includes the time stopped.  It leaves out
+the URL's query and a stdio command's arguments, which may hold a
+credential.
+
 ## Protocol eras and revisions
 
 MCP has two eras: the `initialize` handshake (2024-11-05 to 2025-11-25)

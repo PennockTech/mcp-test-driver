@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from . import commands
@@ -22,6 +23,7 @@ from .net import NetConfig
 from .parse import parse_args
 from .protocol import McpError, RequestCancelled
 from .render import render_error, render_response
+from .report import resume_line
 from .sanitize import sanitize
 from .tracelog import HISTORY
 from .transport import AuthRequiredError, SessionExpiredError, TransportError
@@ -200,7 +202,7 @@ class Repl:
         while True:
             self.before_prompt()
             try:
-                line = read_line("mcp> ").lstrip()
+                line = read_line("mcp> ", partial(resume_line, self.session)).lstrip()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break

@@ -340,6 +340,11 @@ class OAuthClient:
         self.tokens = None
         self._save_cache()
 
+    def brief(self) -> str:
+        if self.tokens is None:
+            return "oauth (not logged in)"
+        return "oauth (access token expired)" if self.tokens.expired(skew=0) else "oauth"
+
     def status(self) -> JsonObject:
         """What /auth status shows.  Of the access token, only its first characters and length."""
         out: JsonObject = {"client": None, "logged_in": self.tokens is not None}

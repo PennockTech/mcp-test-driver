@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 from ..color import bold, dim
@@ -65,9 +66,10 @@ class ElicitationOn(Command, parent=Elicitation, name="on", summary="answer elic
     def run(self, repl: Repl, a: Args) -> None:
         from ..completion import suspend_completion
         from ..interactive import ConsolePrompter
+        from ..report import resume_line
 
         modes = a.value("modes")
-        repl.session.enable_elicitation(ConsolePrompter(suspend_completion),
+        repl.session.enable_elicitation(ConsolePrompter(suspend_completion, partial(resume_line, repl.session)),
                                         modes if isinstance(modes, frozenset) else frozenset({"form", "url"}))
         _status(repl)
         print(dim(_REQUIRES_RECONNECT))
@@ -87,9 +89,10 @@ class Sampling(OnOffCommand, name="/sampling", group="Client",
     def set(self, repl: Repl, on: bool) -> None:
         from ..completion import suspend_completion
         from ..interactive import ConsolePrompter
+        from ..report import resume_line
 
         if on:
-            repl.session.enable_sampling(ConsolePrompter(suspend_completion))
+            repl.session.enable_sampling(ConsolePrompter(suspend_completion, partial(resume_line, repl.session)))
         else:
             repl.session.disable("sampling/createMessage")
 

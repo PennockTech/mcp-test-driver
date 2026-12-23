@@ -122,6 +122,9 @@ class StdioTransport:
     def describe(self) -> str:
         return "stdio: " + " ".join(self._command)
 
+    def brief(self) -> str:
+        return f"stdio: {os.path.basename(self._command[0])}"  # its arguments may hold a token
+
     def returncode(self) -> int | None:
         return self._proc.poll() if self._proc else None
 

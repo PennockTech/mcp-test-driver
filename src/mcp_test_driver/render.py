@@ -55,6 +55,20 @@ def human_size(n: int) -> str:
     return f"{size:.1f} GiB"
 
 
+def human_duration(seconds: float) -> str:
+    """A length of time for people, in its two largest units: "45s", "32m", "2h 5m", "3d 4h"."""
+    minutes = int(seconds) // 60
+    if minutes < 1:
+        return f"{max(0, int(seconds))}s"
+    if minutes < 60:
+        return f"{minutes}m"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours}h {minutes}m" if minutes else f"{hours}h"
+    days, hours = divmod(hours, 24)
+    return f"{days}d {hours}h" if hours else f"{days}d"
+
+
 def _b64_size(data: JsonValue) -> str:
     if not isinstance(data, str):
         return "no data"

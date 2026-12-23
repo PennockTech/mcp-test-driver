@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_test_driver.render import error_name, human_size, render_response
+from mcp_test_driver.render import error_name, human_duration, human_size, render_response
 
 Cap = pytest.CaptureFixture[str]
 
@@ -101,6 +101,11 @@ class TestErrors:
         assert error_name(-32002).startswith("Resource not found")
         assert error_name(-32005) == "server error"
         assert error_name("x") == ""
+
+
+def test_human_duration() -> None:
+    assert [human_duration(s) for s in (-1, 0, 59.9, 60, 32 * 60 + 5)] == ["0s", "0s", "59s", "1m", "32m"]
+    assert [human_duration(m * 60) for m in (120, 125, 1440, 4560)] == ["2h", "2h 5m", "1d", "3d 4h"]
 
 
 def test_human_size() -> None:

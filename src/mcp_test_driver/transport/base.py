@@ -104,6 +104,10 @@ class AuthProvider(Protocol):
         """A new Authorization header after a 401/403, or None to give up."""
         ...
 
+    def brief(self) -> str:
+        """What we hold, in a few words, without contacting anyone."""
+        ...
+
 
 class Transport(Protocol):
     """A bidirectional JSON-RPC message pipe.
@@ -153,6 +157,10 @@ class Transport(Protocol):
     def session_id(self) -> str | None: ...
 
     def describe(self) -> str: ...
+
+    def brief(self) -> str:
+        """The peer in a few words, without anything that may be a credential."""
+        ...
 
     def close(self) -> None: ...
 
