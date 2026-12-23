@@ -137,6 +137,7 @@ def switch_to_http_sse(session: McpSession) -> None:
     new.trace = old.trace
     new.authorization = getattr(old, "authorization", None)
     new.auth = getattr(old, "auth", None)
+    new.connect()  # may fail, and then the session keeps its old transport for /reconnect
     old.close()
     session.transport = new
     session.state.how_chosen.append(f"HTTP+SSE endpoint: {sanitize(new.endpoint or '?')}")

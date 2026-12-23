@@ -459,7 +459,13 @@ class OAuthClient:
             if self.open_url is not None:
                 self.open_url(url)
             elif self.options.browser:
-                webbrowser.open(url)
+                if urlsplit(url).scheme.lower() in ("http", "https"):
+                    webbrowser.open(url)
+                else:  # the server chose it: a file: or app URL would open something on this machine
+                    self.log.violation("authorization-endpoint-scheme",
+                                       f"authorization_endpoint {sanitize(endpoint)!r} is not an http(s) URL; "
+                                       "not opening it in a browser", "RFC 8414 §2")
+                    eprint(yellow("  Not an http(s) URL, so not opening it in a browser."))
             params = self._await_redirect(cb)
         finally:
             server.shutdown()

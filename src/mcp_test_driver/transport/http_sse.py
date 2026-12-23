@@ -8,17 +8,22 @@ included, arrives on that one stream.  Still served by many older servers.
 
 The endpoint must be on the same origin as the SSE URL: otherwise a server
 could steer our POSTs (and any credentials) at another host.
+
+The stream opens with the first message sent, not on construction: OAuth
+is attached to a transport after it is made, and the GET needs it too.
 """
 
 from __future__ import annotations
 
 import queue
 import time
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urljoin
 
 from ..color import bold_err, eprint
 from ..fetch import same_origin
+from ..messages import Payload
 from ..sanitize import sanitize
 from .base import ConnectionClosed, TransportError, TransportKind, WireProfile, trace_info
 from .http import HttpTransport, Stream
@@ -34,7 +39,6 @@ class HttpSseTransport(HttpTransport):
         super().__init__(url, **kw)
         self.wire = WireProfile(sessions=False, extra_headers=self.wire.extra_headers)
         self.endpoint: str | None = None
-        self.connect()
 
     def describe(self) -> str:
         return f"HTTP+SSE (2024-11-05, deprecated): {self.url} → POST {self.endpoint or '?'}{self.via()}"
@@ -43,6 +47,11 @@ class HttpSseTransport(HttpTransport):
         if self.endpoint is None:
             raise TransportError("No endpoint event received from the SSE stream")
         return self.endpoint
+
+    def send(self, payload: Payload, *, headers: Mapping[str, str] | None = None) -> None:
+        if self.endpoint is None:
+            self.connect()
+        super().send(payload, headers=headers)
 
     def connect(self) -> None:
         self.endpoint = None

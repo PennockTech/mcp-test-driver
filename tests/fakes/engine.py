@@ -24,7 +24,9 @@ Scenario keys (all optional):
     tool_scripts    {tool: [step, ...]}  steps: {"notify": msg} {"request": msg}
                     {"reply": result} {"reply_error": err} {"stderr": s} {"exit": n}
                     {"raw": s} {"sleep": s} {"mrtr": {key: request}}
+                      (add "always": true to ask again on every retry)
                     {"task": {"polls": n, "input": {key: request}?, "result": {...}}}
+                      (or "error": {...} for a task that fails)
                       answers with a task handle: 2025-11-25 style ({"task": ...})
                       if the call had params.task, else the 2026 extension style
     resource_contents  {uri: [contents]}
@@ -296,6 +298,8 @@ class FakeMcp:
             view.update({"ttlMs": None, "pollIntervalMs": 10})
             if t["status"] == "input_required":
                 view["inputRequests"] = t["spec"]["input"]
+            if t["status"] == "failed":
+                view["error"] = t["spec"]["error"]
             if t["status"] == "completed":
                 view["result"] = self._task_result(tid)
         return view
@@ -315,7 +319,7 @@ class FakeMcp:
         if not t["input_done"] and not t["core"]:
             t["status"] = "input_required"
         elif t["polls"] >= t["spec"].get("polls", 1):
-            t["status"] = "completed"
+            t["status"] = "failed" if "error" in t["spec"] else "completed"
         else:
             t["status"] = "working"
 
@@ -371,7 +375,7 @@ class FakeMcp:
                 answers.append((yield ("await", None)))
             elif "mrtr" in step:
                 responses = params.get("inputResponses")
-                if responses is None:
+                if responses is None or step.get("always"):
                     yield ("send", self.reply(req_id, {
                         "resultType": "input_required",
                         "inputRequests": step["mrtr"],

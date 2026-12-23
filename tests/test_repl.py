@@ -13,10 +13,11 @@ from unittest.mock import patch
 
 import pytest
 
+from mcp_test_driver.negotiate import ConnectOptions, connect
 from mcp_test_driver.net import NetConfig
 from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.repl import Repl
-from mcp_test_driver.transport import StdioTransport
+from mcp_test_driver.transport import HttpTransport, StdioTransport
 from tests.conftest import SAMPLE_TOOLS, read_log
 
 ReplFactory = Callable[..., Repl]
@@ -471,6 +472,22 @@ class TestCommands:
         r.handle_line("/reconnect")
         assert r.session.transport.pid != pid  # type: ignore[attr-defined]
         assert r.session.state.initialized
+
+    def test_expired_http_session(self, fake_http, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS, "session_id": "sess"})
+        t = HttpTransport(srv.url, timeout=10)
+        t.trace = False
+        s = McpSession(t)
+        connect(s, ConnectOptions(era="handshake"))
+        r = Repl(s)
+        srv.scenario["status_for"] = {"tools/call": [404, None, {}]}
+        assert r.handle_line("echo text=a") is True  # the REPL carries on
+        assert "/reconnect" in capsys.readouterr().out
+        del srv.scenario["status_for"]
+        r.handle_line("/reconnect")
+        r.handle_line("echo text=back")
+        assert '"text": "back"' in capsys.readouterr().out
+        t.close()
 
     def test_reconnect_resolve_forgets_pins(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()

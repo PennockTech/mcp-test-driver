@@ -12,7 +12,13 @@ Extra scenario keys:
     get_events       accept GET: send these messages, then keep the stream open
     http_sse         act as a 2024-11-05 HTTP+SSE server: GET /mcp streams, the
                      first event names the POST endpoint; POST /mcp gives 405
-    endpoint         the endpoint event's data (default "/messages?sid=1")
+    endpoint         the endpoint event's data (default "/messages?sid=1");
+                     null never sends the event
+    http_sse_close_on  a method that makes an http_sse server close its stream
+                     instead of answering
+    strict           validate requests as the spec asks: 403 for a foreign
+                     Origin, 400 for an unknown MCP-Protocol-Version, a
+                     Mcp-Method that disagrees with the body, or malformed JSON
     require_bearer   reject requests without "Authorization: Bearer <this>" (401)
     www_authenticate the WWW-Authenticate header sent with that 401
     documents        {path: json} served on GET (metadata, server cards)
@@ -187,13 +193,16 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
         def _http_sse_stream(self) -> None:
             self._sse_start()
             endpoint = s.get("endpoint", "/messages?sid=1")
-            self.wfile.write(f"event: endpoint\ndata: {endpoint}\n\n".encode())
-            self.wfile.flush()
+            if endpoint is not None:
+                self.wfile.write(f"event: endpoint\ndata: {endpoint}\n\n".encode())
+                self.wfile.flush()
             while not server.stopping.is_set():
                 try:
                     msg = server.http_sse_out.get(timeout=0.2)
                 except queue.Empty:
                     continue
+                if msg is None:
+                    break
                 try:
                     self.wfile.write(f"event: message\ndata: {json.dumps(msg)}\n\n".encode())
                     self.wfile.flush()
@@ -218,9 +227,30 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
 
             if isinstance(msg, dict) and "method" not in msg:
                 server.responses.put(msg)
+            elif isinstance(msg, dict) and msg["method"] == s.get("http_sse_close_on"):
+                server.http_sse_out.put(None)
             else:
                 threading.Thread(target=work, daemon=True).start()
             self._send(202, b"Accepted", ctype="text/plain")
+
+        def _refused(self, msg: Any) -> bool:
+            """The validation a "strict" server does before looking at the method."""
+            version = self.headers.get("MCP-Protocol-Version")
+            named = self.headers.get("Mcp-Method")
+            if self.headers.get("Origin") not in (None, server.origin):
+                self._send(403)
+                return True
+            if "unparseable" in msg:
+                code, why = -32700, "Parse error"
+            elif version is not None and version not in server.mcp.versions:
+                code, why = -32600, "Unsupported protocol version"
+            elif named is not None and named != msg.get("method"):
+                code, why = -32020, "Header mismatch"
+            else:
+                return False
+            err = {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": code, "message": why}}
+            self._send(400, json.dumps(err).encode())
+            return True
 
         def _page(self, page: dict[str, Any]) -> None:
             body = page.get("body", "").encode()
@@ -307,12 +337,13 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
             raw = self.rfile.read(length)
             if server.auth is not None and self.path.split("?", 1)[0] != "/mcp":
                 got = server.auth.post(self.path.split("?", 1)[0], raw, dict(self.headers))
-                if got is None:
+                if got is not None:
+                    status, headers, body = got
+                    self._send(status, body, ctype=headers.get("Content-Type", "application/json"))
+                    return
+                if not s.get("http_sse"):  # which takes its messages on a path of their own
                     self._send(404)
                     return
-                status, headers, body = got
-                self._send(status, body, ctype=headers.get("Content-Type", "application/json"))
-                return
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
@@ -332,6 +363,9 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
                     if isinstance(msg, dict) and "method" not in msg:
                         server.mcp.log(msg)
                     self._http_sse_post(msg)
+                return
+
+            if s.get("strict") and isinstance(msg, dict) and self._refused(msg):
                 return
 
             canned = s.get("status_for", {}).get(method)

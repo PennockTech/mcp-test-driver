@@ -96,6 +96,22 @@ class TestExtensionTasks:
         r.handle_line("echo text=x")
         assert "done" in capsys.readouterr().out
 
+    def test_failed_task_is_a_failure(self, make: Factory, capsys: pytest.CaptureFixture[str]) -> None:
+        r = make({**self.SCEN, "tool_scripts": {"echo": [{"task": {"error": {"code": -32603, "message": "disk full"}}}]}})
+        r.handle_line("/task echo")
+        out = capsys.readouterr()
+        assert "disk full" in out.out + out.err and r.failures == 1
+
+    def test_input_we_cannot_give_leaves_the_task_running(self, make: Factory, log_path: Path,
+                                                          capsys: pytest.CaptureFixture[str]) -> None:
+        r = make(self.SCEN)  # elicitation not enabled
+        r.handle_line("/task echo")
+        assert "still running" in capsys.readouterr().err
+        r.session.enable_auto_elicitation()
+        r.handle_line("/tasks wait task-1")
+        assert '"go": true' in capsys.readouterr().out
+        assert _methods(log_path).count("tasks/update") == 1
+
     def test_task_in(self) -> None:
         assert task_in({"resultType": "task", "taskId": "t", "status": "working"}).generation == "extension"  # type: ignore[union-attr]
         assert task_in({"task": {"taskId": "t", "status": "working"}}).generation == "core"  # type: ignore[union-attr]
