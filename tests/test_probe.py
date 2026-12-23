@@ -41,7 +41,7 @@ def stdio_ctx(fake_stdio):  # noqa: ANN001, ANN201
         t = StdioTransport(fake_stdio(scenario), timeout=10)
         t.trace = False
         s = McpSession(t)
-        connect(s, ConnectOptions(probe_timeout=1, **opts))
+        connect(s, ConnectOptions(**opts))
         made.append(s)
         return probe.context(s, SessionCache.build(s))
 

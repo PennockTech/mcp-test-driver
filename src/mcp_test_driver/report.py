@@ -1,15 +1,18 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""The connection report printed at start-up and by /info."""
+"""The connection report printed at start-up and by /info: report() gathers it, render_report() prints it."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from . import versions
 from .checks import check_session
-from .features import facilities, summary
+from .features import Facility, facilities, summary
 from .color import bold, dim, green, yellow
+from .diagnostics import finding_line
+from .messages import JsonObject, as_obj
 from .sanitize import safe_json, sanitize, sanitize_any
 
 if TYPE_CHECKING:
@@ -17,6 +20,8 @@ if TYPE_CHECKING:
     from .repl import SessionCache
 
 _INSTRUCTION_LINES = 8
+# The order the report counts the server's lists in.
+_LISTS = ("tools", "resources", "templates", "prompts")
 
 
 def _all_server_capabilities() -> list[str]:
@@ -35,54 +40,113 @@ def _subflags(value: Any) -> str:
     return safe_json(value, indent=None)
 
 
-def capability_rows(caps: dict[str, Any], spec: versions.SpecVersion) -> list[tuple[str, str, str]]:
-    """(capability, status, note) for every capability any revision defines, plus unknowns."""
-    rows = []
+def capability_rows(caps: JsonObject, spec: versions.SpecVersion) -> list[JsonObject]:
+    """Every capability the revision defines or the server declares, with what it declared.
+
+    `note` says when a declared one is not in this revision, or in none we know."""
+    rows: list[JsonObject] = []
     for key in _all_server_capabilities():
         intro = versions.introduced_capability("server", key) or ""
         in_spec = key in spec.server_capabilities
-        note = "" if in_spec else (f"from {intro}" if intro > spec.name else f"not in {spec.name}")
-        if key in caps:
-            rows.append((key, "yes", (_subflags(caps[key]) + ("  " + note if note else "")).strip()))
-        elif in_spec:
-            rows.append((key, "-", ""))
-    for key in caps:
+        if key in caps or in_spec:
+            note = "" if in_spec else (f"from {intro}" if intro > spec.name else f"not in {spec.name}")
+            rows.append({"name": key, "declared": key in caps, "known": True, "value": caps.get(key), "note": note})
+    for key, value in caps.items():
         if versions.introduced_capability("server", key) is None:
-            rows.append((sanitize_any(key), "yes", f"unknown  {_subflags(caps[key])}"))
+            rows.append({"name": key, "declared": True, "known": False, "value": value, "note": "unknown"})
     return rows
 
 
-def print_report(
-    session: McpSession, cache: SessionCache | None = None, *, all_findings: bool = False
-) -> None:
-    from .diagnostics import print_findings
+def _capability_line(row: JsonObject) -> str:
+    if not row["declared"]:
+        return f"  {row['name']:<13} {dim('-'):<4} {dim('')}"
+    parts = [_subflags(row["value"]), row["note"]]
+    detail = "  ".join(p for p in (parts if row["known"] else reversed(parts)) if p)
+    return f"  {sanitize_any(row['name']):<13} {green('yes'):<4} {dim(detail)}"
 
+
+def report(session: McpSession, cache: SessionCache | None = None) -> JsonObject:
+    """What the connection report says, as JSON-shaped data with server text as it was sent.
+
+    Checks the session first, so `findings`, which holds all of them, is up to date."""
     state = session.state
-    spec = session.spec
     if cache is not None:
         check_session(session, cache.lists)
+    net, url = session.transport.net, session.transport.url
+    return {
+        "transport": {"target": session.transport.describe(),
+                      "network": net.describe(url) if net is not None and url else [],
+                      "session_id": session.transport.session_id},
+        "protocol": {"era": state.era, "version": state.version, "offered": state.offered,
+                     "supported": state.supported, "how_chosen": state.how_chosen},
+        "server": {"info": state.server_info, "instructions": state.instructions},
+        "capabilities": capability_rows(state.capabilities, session.spec),
+        "extensions": as_obj(state.capabilities.get("extensions")),
+        "client_capabilities": state.client_capabilities or session.client_capabilities(),
+        "lists": {k: len(items) for k, items in cache.lists.items()} if cache is not None else None,
+        "features": [asdict(f) for f in facilities(session, cache.lists)] if cache is not None else None,
+        "findings": [f.as_dict() for f in session.findings],
+    }
 
+
+def print_report(session: McpSession, cache: SessionCache | None = None) -> None:
+    """The start-up report: it lists only the findings not shown yet."""
+    data = report(session, cache)
+    data["findings"] = [f.as_dict() for f in session.findings.take_unshown()]
+    render_report(data)
+
+
+def render_report(data: JsonObject) -> None:
+    _render_connection(data["transport"], data["protocol"])
+    _render_server(data["server"])
+
+    print(bold("Server capabilities"))
+    for row in data["capabilities"]:
+        print(_capability_line(row))
+    if data["extensions"]:
+        print(bold("Server extensions"))
+        for ext_id, settings in data["extensions"].items():
+            print(f"  {sanitize_any(ext_id)}  {dim(safe_json(settings, indent=None))}")
+    client_caps = data["client_capabilities"]
+    print(bold("Client capabilities sent"))
+    print(f"  {dim(safe_json(client_caps, indent=None)) if client_caps else dim('(none)')}")
+
+    if data["lists"]:
+        print(bold("Lists"))
+        print("  " + ", ".join(f"{data['lists'][k]} {k}" for k in _LISTS if k in data["lists"]))
+    if data["features"] is not None:
+        offered = summary([Facility(**f) for f in data["features"]])
+        print(bold("Features"))
+        print(f"  {offered or dim('(none found)')}  {dim('/features for details')}")
+
+    print(bold("Findings"))
+    for f in data["findings"]:
+        print(finding_line(f))
+    if not data["findings"]:
+        print(dim("  none"))
+
+
+def _render_connection(transport: JsonObject, protocol: JsonObject) -> None:
     print(bold("Connection"))
-    print(f"  transport  {sanitize(session.transport.describe())}")
-    net = session.transport.net
-    url = session.transport.url
-    if net is not None and url:
-        for line in net.describe(url):
-            print(f"  network    {sanitize(line)}")
-    if session.transport.session_id:
-        print(f"  session    Mcp-Session-Id {sanitize(session.transport.session_id)}")
-    era = "stateless requests" if state.era == "stateless" else "initialize handshake"
-    version = state.version or "?"
+    print(f"  transport  {sanitize(transport['target'])}")
+    for line in transport["network"]:
+        print(f"  network    {sanitize(line)}")
+    if transport["session_id"]:
+        print(f"  session    Mcp-Session-Id {sanitize(transport['session_id'])}")
+    era = "stateless requests" if protocol["era"] == "stateless" else "initialize handshake"
+    version = protocol["version"] or "?"
     known = "" if versions.is_known(version) else yellow("  (unknown to this client)")
     print(f"  protocol   {bold(version)} via {era}{known}")
-    if state.offered and state.offered != state.version:
-        print(f"  offered    {state.offered}")
-    if state.supported:
-        print(f"  server supports  {', '.join(sanitize_any(v) for v in state.supported)}")
-    for line in state.how_chosen:
+    if protocol["offered"] and protocol["offered"] != protocol["version"]:
+        print(f"  offered    {protocol['offered']}")
+    if protocol["supported"]:
+        print(f"  server supports  {', '.join(sanitize_any(v) for v in protocol['supported'])}")
+    for line in protocol["how_chosen"]:
         print(dim(f"    {sanitize(line)}"))
 
-    info = state.server_info
+
+def _render_server(server: JsonObject) -> None:
+    info = server["info"]
     print(bold("Server"))
     name = sanitize_any(info.get("name", "?"))
     ver = sanitize_any(info.get("version", "?"))
@@ -94,46 +158,10 @@ def print_report(
         print(f"  {dim(sanitize_any(info['websiteUrl']))}")
     if isinstance(info.get("icons"), list) and info["icons"]:
         print(dim(f"  {len(info['icons'])} icon(s); /icon lists them"))
-    if state.instructions:
-        lines = sanitize(state.instructions).splitlines()
+    if server["instructions"]:
+        lines = sanitize(server["instructions"]).splitlines()
         print(bold("Instructions"))
         for line in lines[:_INSTRUCTION_LINES]:
             print(f"  {dim(line)}")
         if len(lines) > _INSTRUCTION_LINES:
             print(dim(f"  … {len(lines) - _INSTRUCTION_LINES} more line(s)"))
-
-    print(bold("Server capabilities"))
-    for key, status, note in capability_rows(state.capabilities, spec):
-        mark = green(status) if status == "yes" else dim(status)
-        print(f"  {key:<13} {mark:<4} {dim(note)}")
-    extensions = state.capabilities.get("extensions")
-    if isinstance(extensions, dict) and extensions:
-        print(bold("Server extensions"))
-        for ext_id, settings in extensions.items():
-            print(f"  {sanitize_any(ext_id)}  {dim(safe_json(settings, indent=None))}")
-    client_caps = state.client_capabilities or session.client_capabilities()
-    print(bold("Client capabilities sent"))
-    print(f"  {dim(safe_json(client_caps, indent=None)) if client_caps else dim('(none)')}")
-
-    if cache is not None:
-        counts = [
-            f"{len(cache.lists[k])} {label}"
-            for k, label in (("tools", "tools"), ("resources", "resources"),
-                             ("templates", "templates"), ("prompts", "prompts"))
-            if k in cache.lists
-        ]
-        if counts:
-            print(bold("Lists"))
-            print(f"  {', '.join(counts)}")
-        offered = summary(facilities(session, cache.lists))
-        print(bold("Features"))
-        print(f"  {offered or dim('(none found)')}  {dim('/features for details')}")
-
-    findings = session.findings.take_unshown()
-    if all_findings:
-        findings = list(session.findings)
-    print(bold("Findings"))
-    if findings:
-        print_findings(findings)
-    else:
-        print(dim("  none"))

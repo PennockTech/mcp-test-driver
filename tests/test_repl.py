@@ -121,7 +121,14 @@ class TestCommands:
         r = make_repl({"tools": [{"name": "t", "inputSchema": {"type": "object"},
                                   "outputSchema": {"type": "object", "properties": {"n": {"type": "number"}}}}]})
         r.handle_line("/describe t")
-        assert "Output schema" in capsys.readouterr().out
+        assert "Output schema" in capsys.readouterr().out and r.failures == 0
+
+    def test_describe_unknown_tool_fails_but_help_does_not(self, make_repl: ReplFactory,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl()
+        for failures, line in enumerate(("/help /describe nope", "/describe nope")):
+            r.handle_line(line)
+            assert "Unknown tool: nope" in capsys.readouterr().out and r.failures == failures
 
     def test_prompt_arguments_are_strings(self, make_repl: ReplFactory, log_path: Path) -> None:
         r = make_repl({"prompts": [{"name": "greet"}]})

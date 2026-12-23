@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..color import bold, dim, yellow
 from ..features import resource_names
-from ..helptext import annotation_tags, show_tool_help
+from ..helptext import annotation_tags, render_tool_help, tool_help
 from ..messages import JsonObject, as_obj
 from ..results import content_data
 from ..parse import parse_args
@@ -55,11 +55,19 @@ class ToolList(_CachedList, name="/list", alias="/l", group="Tools", summary="Li
         return [f"{line}: {dim(first_line)}"]
 
 
-class Describe(Command, name="/describe", alias="/d", group="Tools", summary="Show a tool's full definition"):
+class Describe(ViewCommand[JsonObject], name="/describe", alias="/d", group="Tools",
+               summary="Show a tool's full definition"):
     params = (Param("tool", complete=Arg.TOOL),)
 
-    def run(self, repl: Repl, a: Args) -> None:
-        show_tool_help(repl.cache.completion, a.text("tool"))
+    def provide(self, repl: Repl, a: Args) -> JsonObject:
+        name = a.text("tool")
+        data = tool_help(repl.cache.completion, name)
+        if data is None:
+            raise CommandError(f"Unknown tool: {sanitize(name)}")
+        return data
+
+    def render(self, repl: Repl, data: JsonObject) -> None:
+        render_tool_help(data)
 
 
 # ── resources ──────────────────────────────────────────────────────────

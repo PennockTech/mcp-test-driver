@@ -66,7 +66,10 @@ A mistake in the declaration is a `TypeError` at import that points here.
    `provide()` returning a list of JSON objects, and `lines(item)`) or a
    `ViewCommand[T]` (`provide()` and `render()`).  `provide()` gathers
    JSON-shaped data and never prints; set `empty` for the line shown
-   when there is nothing.
+   when there is nothing.  Leave server text as sent in the data and
+   sanitize it in `render()`; never put a secret in the data.  A flag
+   that only changes the printing (`/trace list -w`) is read in
+   `render()`, from `self.args`.
    Their `run()` is `typing.final`; overriding it is refused at import,
    and so is a named command that leaves an abstract method out.  If
    several commands would share a new behaviour, add a base to

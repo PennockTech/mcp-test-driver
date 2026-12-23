@@ -154,7 +154,7 @@ def _connect(url: str, net: NetConfig, era: str = "handshake") -> McpSession:
     t = HttpTransport(url, net=net, timeout=10)
     t.trace = False
     s = McpSession(t)
-    connect(s, ConnectOptions(era=era, probe_timeout=2))  # type: ignore[arg-type]
+    connect(s, ConnectOptions(era=era))  # type: ignore[arg-type]
     return s
 
 

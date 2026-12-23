@@ -43,7 +43,8 @@ by the code, not remembered.
   with sizes in octets.  `ViewCommand` and `ListCommand`, for commands
   that list or show: `provide()` returns JSON-shaped data and never
   prints, `render()` (or `lines()` per item) prints it, and an empty
-  result prints the class's `empty` line.  The data can later be
+  result prints the class's `empty` line.  Server text stays as sent in
+  the data and is sanitized when printed; a secret never goes in it.  The data can later be
   reached without the terminal (`--json`, result variables).
 - A command that shows a server's reply sends it with `repl.call()` or
   shows it with `repl.show()`, so the reply is the last response that

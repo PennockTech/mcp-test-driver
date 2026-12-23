@@ -9,6 +9,7 @@ import json
 import pytest
 
 from mcp_test_driver.tracelog import Comment, Message, TraceHistory, Unavailable, parse_size, serialize
+from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (fixture)
 
 
 def msg(n: int, pad: int = 0) -> dict[str, object]:
@@ -103,20 +104,28 @@ def test_parse_size_rejects() -> None:
         parse_size("lots")
 
 
-def test_list_shows_stub_and_sanitizes(capsys: pytest.CaptureFixture[str]) -> None:
-    from mcp_test_driver.commands import CommandError
-    from mcp_test_driver.commands.trace_history import trace_list, trace_show
+def test_list_shows_stub_and_sanitizes(make_repl: ReplFactory,  # noqa: F811
+                                       capsys: pytest.CaptureFixture[str]) -> None:
+    from mcp_test_driver.commands import Args
+    from mcp_test_driver.commands.trace_history import TraceList
     from mcp_test_driver.tracelog import HISTORY
 
+    r = make_repl()
+    capsys.readouterr()
+    HISTORY.clear()
     HISTORY.configure(size=100_000)
     HISTORY.record("<<<", msg(1, 5000))
     HISTORY.record("<<<", msg(2, 6000))
     HISTORY.comment("evil \x1b[31m\u202e typed")
-    trace_list(80, None)
+    data = TraceList().provide(r, Args({}))
+    assert data is not None and [e.get("whole") for e in data["entries"]] == [False, True, None]
+    assert json.loads(data["entries"][1]["text"]) == msg(2, 6000)  # whole, whatever width it is printed at
+    r.handle_line("/trace list -w 80")
     out = capsys.readouterr().out.splitlines()
     assert out[0].endswith("…[dropped, 4.9 KiB]") and len(out[0]) == 80
     assert len(out[1]) == 80 and "dropped" not in out[1]
     assert out[2] == "# evil  typed"  # escape sequence and bidi override removed
-    with pytest.raises(CommandError, match="only the newest message of 1000 octets or more"):
-        trace_show(1, 1024)
-    assert capsys.readouterr().out.startswith("1 <<< ")  # the preview is still shown
+    r.handle_line("/trace show 1")
+    shown = capsys.readouterr().out
+    assert shown.startswith("1 <<< ")  # the preview is still shown
+    assert "only the newest message of 1000 octets or more" in shown and r.failures == 1

@@ -14,8 +14,10 @@ from typing import Any
 import pytest
 import urllib3
 
+from mcp_test_driver.commands import Args
+from mcp_test_driver.commands.web import AuthStatus
 from mcp_test_driver.negotiate import ConnectOptions, connect
-from mcp_test_driver.oauth import CIMD_CLIENT_ID, OAuthClient, OAuthError, OAuthOptions, pkce_pair
+from mcp_test_driver.oauth import CIMD_CLIENT_ID, OAuthClient, OAuthError, OAuthOptions, pkce_pair, status_lines
 from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.repl import Repl
 from mcp_test_driver.tokencache import DirCache, FileCache
@@ -320,7 +322,7 @@ class TestCacheFile:
         s, client = _session(srv, token_cache=FileCache(seeded))
         connect(s, ConnectOptions(era="handshake"))
         assert len(_log(srv, "authorize")) == 2 and _log(srv, "token")[-1]["grant_type"] == "refresh_token"
-        assert "token cache: " + str(seeded) in "\n".join(client.status_lines())
+        assert "token cache: " + str(seeded) in "\n".join(status_lines(client.status()))
         s.transport.close()
 
     def test_older_format_replaced_not_read(self, fake_http, tmp_path: Path) -> None:  # noqa: ANN001
@@ -355,9 +357,16 @@ def test_repl_auth_commands(fake_http, capsys: pytest.CaptureFixture[str]) -> No
     r.handle_line("/auth status")
     out = capsys.readouterr().out
     assert "refresh token: yes" in out and "tok-" in out and "client:" in out
+    status = AuthStatus().provide(r, Args({}))
+    assert status is not None and status["logged_in"] and status["refresh_token"]
+    tokens = s.transport.auth.tokens  # type: ignore[union-attr]
+    assert tokens.access_token not in json.dumps(status) and tokens.refresh_token not in json.dumps(status)
+    assert capsys.readouterr().out == ""
     r.handle_line("/auth refresh")
     r.handle_line("/auth logout")
     assert "Logged out" in capsys.readouterr().out
+    r.handle_line("/auth status")
+    assert "not logged in" in capsys.readouterr().out and r.failures == 0
     s.transport.close()
 
 

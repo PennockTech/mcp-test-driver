@@ -36,7 +36,7 @@ def stdio_session(fake_stdio, log_path: Path) -> Iterator[Factory]:  # noqa: ANN
         t.trace = False
         s = McpSession(t)
         made.append(s)
-        connect(s, ConnectOptions(**{"probe_timeout": 1.0, **opts}))
+        connect(s, ConnectOptions(**opts))
         return s
 
     yield make
@@ -101,7 +101,7 @@ class TestStdioEras:
         t = StdioTransport(fake_stdio(HANDSHAKE), timeout=10)
         t.trace = False
         with pytest.raises(StatelessRejected):
-            connect(McpSession(t), ConnectOptions(era="stateless", probe_timeout=1.0))
+            connect(McpSession(t), ConnectOptions(era="stateless"))
         t.close()
 
     def test_removed_methods_noted_and_sent(self, stdio_session: Factory) -> None:

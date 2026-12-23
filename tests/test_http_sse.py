@@ -35,7 +35,7 @@ def test_auto_fallback_from_streamable_http(fake_http) -> None:  # noqa: ANN001
     t = HttpTransport(srv.url, timeout=10)
     t.trace = False
     s = McpSession(t)
-    connect(s, ConnectOptions(probe_timeout=2))
+    connect(s, ConnectOptions())
     assert s.transport.kind == "sse"
     assert any("HTTP+SSE" in h for h in s.state.how_chosen)
     assert any(f.code == "http-sse-transport" for f in s.findings)

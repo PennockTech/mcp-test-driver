@@ -52,7 +52,7 @@ from .color import bold, cyan, dim, eprint, red, yellow
 from .diagnostics import DiagnosticLog, Level
 from .fetch import Fetched, JsonFetcher
 from .net import HttpClient, NetConfig
-from .messages import as_obj
+from .messages import JsonObject, as_obj
 from .sanitize import sanitize, sanitize_any
 from .tokencache import Entry, TokenCache
 from .transport.base import TransportError
@@ -340,29 +340,22 @@ class OAuthClient:
         self.tokens = None
         self._save_cache()
 
-    def status_lines(self) -> list[str]:
-        lines = []
+    def status(self) -> JsonObject:
+        """What /auth status shows.  Of the access token, only its first characters and length."""
+        out: JsonObject = {"client": None, "logged_in": self.tokens is not None}
         if self.registration:
-            lines.append(f"client: {sanitize(self.registration.client_id)} (via {self.registration.via}, "
-                         f"token auth {self.registration.auth_method})")
+            out["client"] = {"id": self.registration.client_id, "via": self.registration.via,
+                             "auth_method": self.registration.auth_method}
         if self.tokens is None:
-            lines.append("not logged in")
-            return lines
+            return out
         t = self.tokens
-        lines.append(f"issuer: {sanitize_any(t.issuer)}")
-        lines.append(f"resource: {sanitize_any(t.resource)}")
-        lines.append(f"scope: {sanitize_any(t.scope or '(unspecified)')}")
-        if t.expires_at:
-            left = int(t.expires_at - time.time())
-            lines.append(f"expires: in {left}s" if left > 0 else "expires: expired")
-        lines.append(f"refresh token: {'yes' if t.refresh_token else 'no'}")
-        if t.access_token:
-            lines.append(f"access token: {t.access_token[:4]}… ({len(t.access_token)} characters)")
-        else:
-            lines.append("access token: none yet (the cached refresh token will mint one)")
-        if self.cache is not None:
-            lines.append(f"token cache: {self._cache_path or self.cache.location}")
-        return lines
+        return out | {
+            "issuer": t.issuer, "resource": t.resource, "scope": t.scope,
+            "expires_in": int(t.expires_at - time.time()) if t.expires_at else None,
+            "refresh_token": bool(t.refresh_token),
+            "access_token": {"starts": t.access_token[:4], "length": len(t.access_token)} if t.access_token else None,
+            "token_cache": str(self._cache_path or self.cache.location) if self.cache is not None else None,
+        }
 
     # ── safety checks ──────────────────────────────────────────────────
 
@@ -656,3 +649,26 @@ class OAuthClient:
 class _Pending(Exception):
     def __init__(self, slow_down: bool) -> None:
         self.slow_down = slow_down
+
+
+def status_lines(status: JsonObject) -> list[str]:
+    """OAuthClient.status() as lines to print."""
+    lines = []
+    if client := status["client"]:
+        lines.append(f"client: {sanitize(client['id'])} (via {client['via']}, token auth {client['auth_method']})")
+    if not status["logged_in"]:
+        return [*lines, "not logged in"]
+    lines.append(f"issuer: {sanitize_any(status['issuer'])}")
+    lines.append(f"resource: {sanitize_any(status['resource'])}")
+    lines.append(f"scope: {sanitize_any(status['scope'] or '(unspecified)')}")
+    left = status["expires_in"]
+    if left is not None:
+        lines.append(f"expires: in {left}s" if left > 0 else "expires: expired")
+    lines.append(f"refresh token: {'yes' if status['refresh_token'] else 'no'}")
+    if token := status["access_token"]:
+        lines.append(f"access token: {sanitize(token['starts'])}… ({token['length']} characters)")
+    else:
+        lines.append("access token: none yet (the cached refresh token will mint one)")
+    if status["token_cache"]:
+        lines.append(f"token cache: {status['token_cache']}")
+    return lines

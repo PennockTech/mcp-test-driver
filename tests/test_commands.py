@@ -219,10 +219,11 @@ class TestRegistry:
         r.handle_line("echo text=hi")  # something for /result
         capsys.readouterr()
         views = [c for c in all_commands() if issubclass(c, ViewCommand)]
-        assert {"/list", "/prompts", "/templates", "/features", "/findings", "/icon"} <= {c.path() for c in views}
+        assert {"/list", "/prompts", "/templates", "/features", "/findings", "/icon", "/info", "/describe",
+                "/trace list", "/trace show", "/auth status"} <= {c.path() for c in views}
         for c in views:
             try:
-                data = c().provide(r, parse(c.params, c.flags, ""))
+                data = c().provide(r, parse(c.params, c.flags, "echo" if c.path() == "/describe" else ""))
             except McpError:  # the fake does not serve tasks/list or skills/list
                 continue
             json.dumps(data)
