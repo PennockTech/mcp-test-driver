@@ -59,7 +59,19 @@ def url_allowed(url: str) -> str | None:
     return f"refusing to fetch {sanitize(url)}: only https (or http to loopback) is allowed"
 
 
+def well_formed(url: str) -> bool:
+    """Whether url parses: urlsplit() and .port raise ValueError on "https://[x" and "https://h:99999"."""
+    try:
+        urlsplit(url).port  # noqa: B018  (raises on a malformed port)
+    except ValueError:
+        return False
+    return True
+
+
 def same_origin(a: str, b: str) -> bool:
+    """Whether both URLs have one scheme, host and port; a malformed URL has no origin to share."""
+    if not (well_formed(a) and well_formed(b)):
+        return False
     pa, pb = urlsplit(a), urlsplit(b)
 
     def port(p: Any) -> int | None:
@@ -102,7 +114,11 @@ class JsonFetcher:
             if 300 <= resp.status < 400 and resp.status != 304:
                 return Fetched(url, resp.status, error=f"redirect to {resp.headers.get('Location', '?')} not followed",
                                content_type=ctype, headers=hdrs)
-            body = resp.read(max_bytes + 1)
+            try:
+                body = resp.read(max_bytes + 1)
+            except urllib3.exceptions.HTTPError as e:  # it stalled, or ended early
+                return Fetched(url, resp.status, error=f"fetch failed: {_reason(self._pool, url, e)}",
+                               content_type=ctype, headers=hdrs)
             if len(body) > max_bytes:
                 return Fetched(url, resp.status, error="document too large", content_type=ctype, headers=hdrs)
             return Fetched(url, resp.status, content_type=ctype, headers=hdrs, body=body)

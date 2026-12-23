@@ -27,7 +27,7 @@ from urllib.parse import urlsplit, urlunsplit
 from . import icons, versions
 from .color import bold, dim
 from .diagnostics import DiagnosticLog, Level
-from .fetch import Fetched, JsonFetcher, same_origin
+from .fetch import Fetched, JsonFetcher, same_origin, well_formed
 from .messages import as_obj
 from .net import is_loopback
 from .sanitize import safe_json, sanitize, sanitize_any
@@ -125,7 +125,7 @@ def check_revalidation(log: DiagnosticLog, fetcher: JsonFetcher, got: Fetched, a
 
 
 def _is_uri(value: Any) -> bool:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not well_formed(value):
         return False
     p = urlsplit(value)
     return bool(p.scheme) and bool(p.netloc or p.path)
@@ -187,6 +187,9 @@ def _check_remote(log: DiagnosticLog, what: str, remote: Any, card_url: str | No
     if not isinstance(url, str) or not _REMOTE_URL_RE.fullmatch(url):
         log.violation("server-card-remote", f"{what} url {_shown(url)!r} must start with http://, https:// or "
                       "a {variable}", SCHEMA_REF)
+        url = None
+    elif not _TEMPLATE_VAR_RE.search(url) and not well_formed(url):
+        log.violation("server-card-remote", f"{what} url {_shown(url)!r} is malformed", SCHEMA_REF)
         url = None
     variables = remote.get("variables")
     if "variables" in remote:
@@ -355,7 +358,7 @@ def _normal(url: str) -> str:
 def _template_matches(template: str, url: str) -> bool:
     target = _normal(url)
     if not _TEMPLATE_VAR_RE.search(template):
-        return _normal(template) == target
+        return well_formed(template) and _normal(template) == target
     parts: list[str] = []
     pos = 0
     for m in _TEMPLATE_VAR_RE.finditer(template.rstrip("/")):
@@ -489,7 +492,8 @@ def check_catalog(log: DiagnosticLog, catalog: Any) -> list[CatalogCard]:
             log.violation("ai-catalog-entry", f"{what} must have exactly one of url and data", ref)
             continue
         url = entry.get("url")
-        if has_url and not (isinstance(url, str) and urlsplit(url).scheme in ("http", "https")):
+        if has_url and not (isinstance(url, str) and well_formed(url)
+                            and urlsplit(url).scheme in ("http", "https")):
             log.violation("ai-catalog-entry", f"{what} url {_shown(url)!r} is not an http(s) URL", ref)
             continue
         out.append(CatalogCard(ident, url if has_url else None, entry.get("data")))

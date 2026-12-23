@@ -166,6 +166,34 @@ class TestCardChecks:
         assert _codes(log) == {"server-card-unknown-version"} and "2099-01-01" in log.items[0].message
 
 
+MALFORMED_URLS = ("https://[mcp.example.com/mcp", "https://mcp.example.com:99999/mcp", "https://mcp.example.com:x/mcp")
+
+
+class TestMalformedUrls:
+    """A URL that does not parse is a finding or is passed over, never a traceback."""
+
+    @pytest.mark.parametrize("url", MALFORMED_URLS)
+    def test_reported(self, url: str) -> None:
+        log = DiagnosticLog()
+        cards.check_card(log, _card(remotes=[{"type": "streamable-http", "url": url}], websiteUrl=url),
+                         card_url=PUBLIC_CARD_URL)
+        assert {"server-card-remote", "server-card-website-url"} <= _errors(log)
+        entry = {"identifier": "urn:air:example.com:weather", "type": cards.CARD_MEDIA_TYPE, "url": url}
+        log = DiagnosticLog()
+        assert cards.check_catalog(log, {"entries": [entry]}) == []
+        assert "ai-catalog-entry" in _errors(log)
+
+    @pytest.mark.parametrize("url", MALFORMED_URLS)
+    def test_never_chosen(self, url: str) -> None:
+        d = cards.choose_endpoint([_found("com.example/a", ("streamable-http", url))], ORIGIN)
+        assert d.url == ORIGIN and "not used" in "\n".join(d.lines)
+
+    def test_document_cut_short_is_an_error(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"pages": {"/doc": {"body": "{}", "truncate": True}}})
+        got = JsonFetcher().get(f"{srv.origin}/doc")
+        assert not got.ok and "fetch failed" in got.describe()
+
+
 class TestRemoteMatching:
     @pytest.mark.parametrize("template, url, matches", [
         ("https://mcp.example.com/mcp", "https://MCP.example.com:443/mcp/", True),

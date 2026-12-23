@@ -22,6 +22,10 @@ Extra scenario keys:
                      "Content-Type" here replaces application/json, and a
                      request whose If-None-Match equals the "ETag" here gets 304
     raw_documents    {path: [content-type, base64 body]} served on GET (icons)
+    pages            {path: {"status", "body", "headers", "stall", "truncate"}}
+                     served on GET as they are: headers is a list of [name,
+                     value], so one may repeat; "stall" sends the headers and
+                     then nothing; "truncate" closes before the promised length
     oauth            run a fake authorization server (see auth_server.py) and
                      require its tokens on the MCP endpoint
     tls              {"certfile": ..., "keyfile": ...}: serve https
@@ -214,6 +218,22 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
                 threading.Thread(target=work, daemon=True).start()
             self._send(202, b"Accepted", ctype="text/plain")
 
+        def _page(self, page: dict[str, Any]) -> None:
+            body = page.get("body", "").encode()
+            self.send_response(page.get("status", 200))
+            for k, v in page.get("headers", []):
+                self.send_header(k, v)
+            if page.get("stall"):
+                self.end_headers()
+                self.wfile.flush()
+                server.stopping.wait(30)
+                self.close_connection = True
+                return
+            self.send_header("Content-Length", str(len(body) + (10 if page.get("truncate") else 0)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = bool(page.get("truncate"))
+
         def do_GET(self) -> None:  # noqa: N802
             with server.lock:
                 server.requests.append(("GET", self.path, dict(self.headers), None))
@@ -240,6 +260,9 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
             if path in s.get("raw_documents", {}):
                 ctype, b64 = s["raw_documents"][path]
                 self._send(200, base64.b64decode(b64), ctype=ctype)
+                return
+            if path in s.get("pages", {}):
+                self._page(s["pages"][path])
                 return
             if path != "/mcp":
                 self._send(404)
