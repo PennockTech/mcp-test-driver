@@ -47,6 +47,7 @@ dev = [
   "ty",
 
   "pytest",
+  "coverage>=7.10",
   "tox",
   "jsonschema",
   "tox-uv",
@@ -69,6 +70,18 @@ testpaths = ["tests"]
 markers = [
   "integration: against real MCP servers; needs network, uv and Node (set MCPTD_INTEGRATION=1)",
 ]
+
+[tool.coverage.run]
+source = ["mcp_test_driver"]
+branch = true
+# Many tests run the CLI as a subprocess: without this, what it executes
+# counts as untested.  Needs coverage 7.10, and implies one data file per
+# process, so a run ends with `coverage combine`.
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.tox]
 requires = ["tox-uv>=1.25"]

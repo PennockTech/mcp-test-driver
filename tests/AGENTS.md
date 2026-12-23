@@ -38,6 +38,7 @@ docstrings are the only reference.
 uv run pytest                      # the gate
 uv run pytest tests/test_oauth.py -k step_up
 uv run tox run-parallel            # every supported Python
+task coverage                      # what the tests miss; not a gate
 ```
 
 Opt-in suites, not part of the gate; both need network and Node:

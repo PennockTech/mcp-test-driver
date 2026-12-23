@@ -1,5 +1,8 @@
 # mcp-test-driver
 
+[![PyPI version](https://img.shields.io/pypi/v/mcp-test-driver)](https://pypi.org/project/mcp-test-driver/)
+[![CI](https://github.com/PennockTech/mcp-test-driver/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/PennockTech/mcp-test-driver/actions/workflows/ci.yaml?query=branch%3Amain)
+
 An interactive REPL and diagnostic driver for any
 [MCP](https://modelcontextprotocol.io/) server, over stdio or HTTP.  No AI
 wiring: it is a tool for developers building and maintaining MCP servers.

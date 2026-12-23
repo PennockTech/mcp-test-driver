@@ -42,6 +42,14 @@ tasks:
     cmds:
       - uv run pytest {{.CLI_ARGS}}
 
+  coverage:
+    desc: Run tests and report the lines and branches they miss
+    cmds:
+      - uv run coverage erase
+      - uv run coverage run -m pytest {{.CLI_ARGS}}
+      - uv run coverage combine --quiet
+      - uv run coverage report
+
   test-all:
     desc: Run tests across all Python versions with tox, in parallel
     cmds:
