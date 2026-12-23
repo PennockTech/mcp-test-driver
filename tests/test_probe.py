@@ -50,6 +50,25 @@ def stdio_ctx(fake_stdio):  # noqa: ANN001, ANN201
         s.transport.close()
 
 
+@pytest.fixture
+def http_ctx(fake_http):  # noqa: ANN001, ANN201
+    """A connected context, and the scenario, which a test may change from then on."""
+    made: list[McpSession] = []
+
+    def make(scenario: dict[str, Any]) -> tuple[probe.Context, dict[str, Any]]:
+        srv = fake_http(dict(scenario))
+        t = HttpTransport(srv.url, timeout=10)
+        t.trace = False
+        s = McpSession(t)
+        connect(s, ConnectOptions())
+        made.append(s)
+        return probe.context(s, SessionCache.build(s)), srv.scenario
+
+    yield make
+    for s in made:
+        s.transport.close()
+
+
 class TestProbes:
     def test_handshake_server(self, stdio_ctx) -> None:  # noqa: ANN001
         ctx = stdio_ctx(HANDSHAKE)
@@ -96,7 +115,51 @@ class TestProbes:
         t.close()
 
 
+    def test_get_stream_in_use_is_left_open(self, http_ctx) -> None:  # noqa: ANN001
+        ctx, _ = http_ctx({**HANDSHAKE, "get_events": []})
+        assert ctx.session.transport.listening  # opened when connecting
+        r = _by_id(probe.run([probe.probe_get_stream], ctx))
+        assert r["feature:get-stream"].outcome == Outcome.SUPPORTED
+        assert ctx.session.transport.listening
+
+
 class TestChecks:
+    @pytest.mark.parametrize("base", [HANDSHAKE, STATELESS], ids=["handshake", "stateless"])
+    def test_conforming_http_server_passes_everything(self, http_ctx, base: dict[str, Any]) -> None:  # noqa: ANN001
+        """No false accusations: whatever checks are added, a server that does it right gets no complaint."""
+        ctx, _ = http_ctx({**base, "strict": True, "completions": ["x"], "get_events": [],
+                           "prompts": [{"name": "p", "arguments": [{"name": "a"}]}],
+                           "capabilities": {"tools": {}, "prompts": {}, "resources": {}, "completions": {}}})
+        results = probe.run(probe.CHECKS, ctx)
+        assert {r.id: (r.outcome, r.detail) for r in results if r.outcome not in (Outcome.PASS, Outcome.SKIP)} == {}
+        r = _by_id(results)
+        assert r["dns-rebinding-protection"].outcome == r["check:protocol-version-header"].outcome == Outcome.PASS
+        assert r["check:http-header-validation"].outcome == (Outcome.PASS if base is STATELESS else Outcome.SKIP)
+
+    def test_failed_request_is_not_called_accepted(self, http_ctx) -> None:  # noqa: ANN001
+        """A redirect is never followed, so it says nothing about how the server validates headers."""
+        ctx, scenario = http_ctx(STATELESS)
+        scenario["status_for"] = {"tools/list": [307, None, {"Location": "/elsewhere"}]}
+        for r in probe.run([probe.probe_version_header, probe.probe_method_header, probe.probe_origin], ctx):
+            assert r.outcome == Outcome.ERROR and "redirect" in r.detail, r
+
+    def test_wrong_rejection_status_is_named(self, http_ctx) -> None:  # noqa: ANN001
+        ctx, scenario = http_ctx(HANDSHAKE)
+        scenario["status_for"] = {"tools/list": [500, None, {}]}
+        r = _by_id(probe.run([probe.probe_version_header], ctx))["check:protocol-version-header"]
+        assert r.outcome == Outcome.FAIL and "500" in r.detail and "accepted" not in r.detail
+
+    @pytest.mark.parametrize("step,outcome", [
+        ({"reply": {"content": [], "isError": True}}, Outcome.WARN),
+        ({"reply_error": {"code": -32603, "message": "?"}}, Outcome.WARN),
+        ({"reply": {"content": []}}, Outcome.FAIL),
+    ])
+    def test_unknown_tool_answers(self, stdio_ctx, step: dict[str, Any], outcome: Outcome) -> None:  # noqa: ANN001
+        ctx = stdio_ctx({**HANDSHAKE, "tool_scripts": {probe._NO_SUCH_TOOL: [step]}})
+        [r] = probe.run([probe.check_unknown_tool], ctx)
+        assert r.outcome == outcome
+        assert "check-check:unknown-tool" in {f.code for f in ctx.session.findings}
+
     def test_stdio_checks(self, stdio_ctx) -> None:  # noqa: ANN001
         r = _by_id(probe.run(probe.CHECKS, stdio_ctx({**HANDSHAKE, "capabilities": {"tools": {}, "completions": {}, "prompts": {},
                                                                                      "resources": {}},

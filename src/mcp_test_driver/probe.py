@@ -163,6 +163,7 @@ def probe_get_stream(ctx: Context) -> Result:
     intro = versions.introduced_feature(Feature.GET_STREAM)
     if t.kind != "http" or not isinstance(t, HttpTransport):
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.SKIP, "not Streamable HTTP", intro, claimed)
+    in_use = t.listening
     try:
         t.open_listen_stream()
     except HttpStatusError as e:
@@ -174,7 +175,8 @@ def probe_get_stream(ctx: Context) -> Result:
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.UNSUPPORTED, f"HTTP {e.status}", intro, claimed)
     except TransportError as e:
         return Result("feature:get-stream", "HTTP GET listening stream", Outcome.ERROR, str(e), intro, claimed)
-    t.close_listen_stream()
+    if not in_use:  # the session may be listening already
+        t.close_listen_stream()
     return Result("feature:get-stream", "HTTP GET listening stream", Outcome.SUPPORTED, "SSE stream opened", intro, claimed)
 
 
@@ -209,6 +211,11 @@ def probe_batch(ctx: Context) -> Result:
                   f"{ok}/2 answered" if got else "no reply", intro, claimed)
 
 
+def _undelivered(resp: dict[str, Any]) -> str | None:
+    """Over HTTP: why a request got no answer from the server, or None if it got one."""
+    return None if "_http_status" in resp else str(as_obj(resp.get("error")).get("message"))
+
+
 def probe_version_header(ctx: Context) -> Result:
     """2025-06-18+: an unsupported MCP-Protocol-Version must get 400."""
     claimed = ctx.spec.has(Feature.PROTOCOL_VERSION_HEADER)
@@ -217,13 +224,14 @@ def probe_version_header(ctx: Context) -> Result:
     if ctx.session.transport.kind != "http":
         return Result("check:protocol-version-header", title, Outcome.SKIP, "not Streamable HTTP", intro, claimed)
     resp = _call(ctx, "tools/list", None, headers={"MCP-Protocol-Version": "1999-01-01"})
-    status = resp.get("_http_status")
+    if (why := _undelivered(resp)) is not None:
+        return Result("check:protocol-version-header", title, Outcome.ERROR, why, intro, claimed)
+    status, err = resp["_http_status"], as_obj(resp.get("error"))
     if status == 400:
-        code = as_obj(resp.get("error")).get("code")
-        return Result("check:protocol-version-header", title, Outcome.PASS, f"HTTP 400 ({code})", intro, claimed)
+        return Result("check:protocol-version-header", title, Outcome.PASS, f"HTTP 400 ({err.get('code')})", intro, claimed)
     outcome = Outcome.FAIL if claimed else Outcome.WARN
-    return Result("check:protocol-version-header", title, outcome,
-                  f"accepted it (HTTP {status or 200})", intro, claimed)
+    detail = f"got HTTP {status}, error {err.get('code')}, not HTTP 400" if err else f"accepted it (HTTP {status})"
+    return Result("check:protocol-version-header", title, outcome, detail, intro, claimed)
 
 
 def probe_method_header(ctx: Context) -> Result:
@@ -234,11 +242,13 @@ def probe_method_header(ctx: Context) -> Result:
     if ctx.session.transport.kind != "http" or not claimed:
         return Result("check:http-header-validation", title, Outcome.SKIP, "needs 2026-07-28 over HTTP", intro, claimed)
     resp = _call(ctx, "tools/list", None, headers={"Mcp-Method": "prompts/list"})
+    if (why := _undelivered(resp)) is not None:
+        return Result("check:http-header-validation", title, Outcome.ERROR, why, intro, claimed)
     code = as_obj(resp.get("error")).get("code")
-    if resp.get("_http_status") == 400 and code == versions.HEADER_MISMATCH:
+    if resp["_http_status"] == 400 and code == versions.HEADER_MISMATCH:
         return Result("check:http-header-validation", title, Outcome.PASS, "400 HeaderMismatch", intro, claimed)
     return Result("check:http-header-validation", title, Outcome.FAIL,
-                  f"got HTTP {resp.get('_http_status', 200)}, error {code}", intro, claimed)
+                  f"got HTTP {resp['_http_status']}, error {code}", intro, claimed)
 
 
 def probe_origin(ctx: Context) -> Result:
@@ -247,10 +257,12 @@ def probe_origin(ctx: Context) -> Result:
     if ctx.session.transport.kind != "http":
         return Result("dns-rebinding-protection", title, Outcome.SKIP, "not Streamable HTTP")
     resp = _call(ctx, "tools/list", None, headers={"Origin": "http://evil.example"})
-    status = resp.get("_http_status")
+    if (why := _undelivered(resp)) is not None:
+        return Result("dns-rebinding-protection", title, Outcome.ERROR, why)
+    status = resp["_http_status"]
     if status == 403:
         return Result("dns-rebinding-protection", title, Outcome.PASS, "HTTP 403")
-    if status is not None and status >= 400:
+    if status >= 400:
         return Result("dns-rebinding-protection", title, Outcome.WARN, f"HTTP {status} (2025-11-25 says 403)")
     if _sends_bearer(ctx):
         # A browser cannot attach our token, so a rebinding attack would get
