@@ -174,6 +174,21 @@ class TestRefusals:
             connect(s, ConnectOptions(era="handshake"))
         s.transport.close()
 
+    @pytest.mark.parametrize("endpoint,opened", [(None, True), ("file:///etc/passwd", False), ("vscode://x/y", False)])
+    def test_browser_opens_only_web_urls(self, fake_http, monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
+                                         endpoint: str | None, opened: bool) -> None:
+        urls: list[str] = []
+        monkeypatch.setattr("webbrowser.open", urls.append)
+        monkeypatch.setattr("mcp_test_driver.oauth.LOGIN_TIMEOUT", 0.3)  # nobody answers
+        override = {"authorization_endpoint": endpoint} if endpoint else {}
+        srv = fake_http({**SCEN, "oauth": {"cimd": True, "as_override": override}})
+        log = DiagnosticLog()
+        client = OAuthClient(srv.url, OAuthOptions(callback_port=0, browser=True), log)
+        with pytest.raises(OAuthError, match="timed out"):
+            client.login()
+        assert bool(urls) == opened
+        assert ("authorization-endpoint-scheme" in {f.code for f in log}) != opened
+
     def test_iss_correct_and_advertised(self, fake_http) -> None:  # noqa: ANN001
         srv = fake_http({**SCEN, "oauth": {"cimd": True, "iss_advertised": True}})
         s, _ = _session(srv)

@@ -79,7 +79,7 @@ Assume the server is hostile.  Tests for these defences are in
   reaches is ignored with a warning
   ([decision 0019](../decisions/0019-token-cache-opt-in.md)).
 - The authorization URL is printed, sanitized; a browser opens only with
-  `--browser`.
+  `--browser`, and only for an `http` or `https` URL.
 
 ## Interactive handlers
 
