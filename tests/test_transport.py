@@ -370,6 +370,17 @@ class TestHttpStreams:
         assert t.resumptions == 1
         t.close()
 
+    def test_malformed_event_reported_and_skipped(self, fake_http, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
+        srv = fake_http(self._scenario(sse_prelude="data: {oops\n\n"))
+        t = HttpTransport(srv.url, timeout=10)
+        t.trace = False
+        self._init(t)
+        t.send(_req(2, "tools/call", {"name": "t"}))
+        while t.receive().get("id") != 2:
+            pass
+        assert "Malformed JSON in SSE event" in capsys.readouterr().err
+        t.close()
+
     def test_no_resume_without_event_ids(self, fake_http) -> None:  # noqa: ANN001
         srv = fake_http(self._scenario(drop_after=1, resumable=False))
         t = HttpTransport(srv.url, timeout=10)

@@ -148,6 +148,12 @@ class TestMrtr:
         resp = s.call_tool("echo", {})
         assert resp["result"]["resultType"] == "input_required"
 
+    def test_endless_input_requests_stopped(self, stdio_session: Factory) -> None:
+        s = stdio_session({**STATELESS, "tool_scripts": {"echo": [{"mrtr": self.ELICIT, "always": True}]}})
+        s.enable_auto_elicitation()
+        s.call_tool("echo", {})
+        assert "mrtr-too-many-rounds" in _codes(s)
+
 
 class TestListen:
     def test_stateless_stdio(self, fake_stdio, log_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
