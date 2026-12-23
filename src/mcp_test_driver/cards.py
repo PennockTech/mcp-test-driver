@@ -7,7 +7,8 @@ without logging in.  The report fetches `<mcp-url>/server-card` and
 `/.well-known/ai-catalog.json`, checks them against the extension's
 schema and discovery rules (vendored in docs/specs/ext-server-card/), and,
 when the driver is connected, against what the live server says.  Cards
-are fetched only when asked for (decision 0008).
+are fetched only when asked for (decision 0008), and to find the endpoint
+of a URL with no path (decision 0022).
 
 Card fields are advisory: when a card and the live server disagree, the
 live server wins, and a disagreement is a finding for the maintainer.
@@ -569,3 +570,160 @@ def report(log: DiagnosticLog, fetcher: JsonFetcher, mcp_url: str, live: Live | 
         if live is not None:
             compare_live(log, rep.card, mcp_url, live)
     return rep
+
+
+# ── finding the endpoint of a bare-host URL ────────────────────────────
+#
+# Not in any spec: a convenience for URLs typed without a path, governed by
+# decision 0022.  Only a URL on the typed origin is ever chosen, and only
+# when the cards leave one sensible answer.
+
+
+def wants_discovery(url: str) -> bool:
+    """Whether url names an origin only (no path beyond "/", no query), so its MCP path may be discovered."""
+    p = urlsplit(url)
+    return p.scheme in ("http", "https") and p.path in ("", "/") and not p.query
+
+
+def catalog_urls_for(url: str) -> list[str]:
+    """Where to look for the origin's AI Catalogs, in order; a list so other locations can join it."""
+    return [catalog_url_for(url)]
+
+
+@dataclass(frozen=True)
+class FoundCard:
+    label: str  # how the user knows it: its name, else the catalog identifier
+    source: str  # the URL it was read from (a catalog, for an inline card)
+    card: dict[str, Any]
+    inline: bool = False  # embedded in the catalog at source
+
+
+@dataclass
+class Discovery:
+    url: str  # the URL to connect to: the typed one unless a card chose another
+    lines: list[str] = field(default_factory=list)  # what was looked at and why, for the user
+    candidates: list[tuple[str, str]] = field(default_factory=list)  # (url, card label) when ambiguous
+    found: bool = False  # a card or catalog was read
+    chosen: FoundCard | None = None  # the card that lists url, when one does
+    own: FoundCard | None = None  # the card at `<typed url>/server-card`, which /server-card reports even unmatched
+
+    def card_report(self) -> CardReport:
+        """What was learnt, in the shape /server-card keeps, so /features and /icon need not fetch again."""
+        rep = CardReport(found=self.found)
+        # With nothing chosen, url is still the typed one, so its own card is the one /server-card would keep.
+        fc = self.chosen or self.own
+        if fc is not None:
+            rep.card, rep.referrer = fc.card, fc.source
+            rep.card_url = None if fc.inline else fc.source
+        return rep
+
+    @property
+    def ambiguous(self) -> bool:
+        return len(self.candidates) > 1
+
+
+def _card_label(card: dict[str, Any], fallback: str) -> str:
+    name = card.get("name")
+    return _shown(name) if isinstance(name, str) and name else _shown(fallback)
+
+
+def gather_cards(fetcher: JsonFetcher, url: str) -> tuple[list[FoundCard], list[str], bool]:
+    """The cards for url's origin, without findings: `<url>/server-card`, then catalog entries on the same origin.
+
+    Also returns whether any card or catalog was there at all."""
+    cards: list[FoundCard] = []
+    lines: list[str] = []
+    card_url = card_url_for(url)
+    got = fetcher.get(card_url, {"Accept": _accept(CARD_MEDIA_TYPE)})
+    lines.append(f"  server card {sanitize(card_url)} → {got.describe()}")
+    found = got.ok
+    if got.ok and isinstance(got.data, dict):
+        data = cast("dict[str, Any]", got.data)
+        cards.append(FoundCard(_card_label(data, card_url), card_url, data))
+    seen = {card_url}
+    for catalog_url in catalog_urls_for(url):
+        got = fetcher.get(catalog_url, {"Accept": _accept(CATALOG_MEDIA_TYPE)})
+        lines.append(f"  AI catalog {sanitize(catalog_url)} → {got.describe()}")
+        if not got.ok:
+            continue
+        found = True
+        fetched = 0
+        # Malformed entries are reported by --server-card; here they are just skipped.
+        for entry in check_catalog(DiagnosticLog(), got.data):
+            if entry.url is None:
+                if isinstance(entry.data, dict):
+                    data = cast("dict[str, Any]", entry.data)
+                    cards.append(FoundCard(_card_label(data, entry.identifier), catalog_url, data, inline=True))
+                continue
+            if entry.url in seen:
+                continue
+            seen.add(entry.url)
+            if not same_origin(entry.url, url):
+                lines.append(f"  catalog card {sanitize(entry.url)} " + dim("(another origin; not fetched)"))
+                continue
+            if fetched >= MAX_CATALOG_CARDS:
+                lines.append(f"  catalog card {sanitize(entry.url)} " + dim("(not fetched: too many entries)"))
+                continue
+            fetched += 1
+            card = fetcher.get(entry.url, {"Accept": _accept(CARD_MEDIA_TYPE)})
+            if card.ok and isinstance(card.data, dict):
+                data = cast("dict[str, Any]", card.data)
+                cards.append(FoundCard(_card_label(data, entry.identifier), entry.url, data))
+            else:
+                lines.append(f"  catalog card {sanitize(entry.url)} → {card.describe()}")
+    return cards, lines, found
+
+
+def choose_endpoint(cards: list[FoundCard], url: str, *, transport: str = "streamable-http") -> Discovery:
+    """Pick the endpoint for a bare-host url from its cards.
+
+    The typed URL wins whenever a card lists it.  Otherwise the candidates are
+    the remotes of the wanted transport on the typed origin with no
+    {variables}; one URL, or one card's first, is chosen, and anything more
+    is left for the user to pick.
+    """
+    disc = Discovery(url, found=bool(cards))
+    for fc in cards:
+        if matching_remote(fc.card, url) is not None:
+            disc.lines.append(f"  {sanitize(url)} is listed by {fc.label}; connecting to it as given")
+            disc.chosen = fc
+            return disc
+    by_card: list[tuple[FoundCard, list[str]]] = []
+    for fc in cards:
+        urls: list[str] = []
+        for raw in _list(fc.card.get("remotes")):
+            remote = as_obj(raw)
+            r_url = remote.get("url")
+            if not isinstance(r_url, str) or remote.get("type") != transport:
+                continue
+            if _TEMPLATE_VAR_RE.search(r_url):
+                disc.lines.append(f"  {fc.label}: {sanitize(r_url)} " + dim("(has variables; not used)"))
+            elif not r_url.startswith(("http://", "https://")) or not same_origin(r_url, url):
+                disc.lines.append(f"  {fc.label}: {sanitize(r_url)} " + dim("(another origin; not used)"))
+            else:
+                urls.append(r_url)
+        if urls:
+            by_card.append((fc, urls))
+    distinct: dict[str, tuple[str, str]] = {}
+    for fc, urls in by_card:
+        for u in urls:
+            distinct.setdefault(_normal(u), (u, fc.label))
+    if not distinct:
+        return disc
+    if len(distinct) == 1 or len(by_card) == 1:
+        fc, urls = by_card[0]
+        disc.url, disc.chosen = urls[0], fc
+        disc.lines.append(f"  using {sanitize(disc.url)} ({fc.label}, from {sanitize(fc.source)})")
+        return disc
+    disc.candidates = list(distinct.values())
+    return disc
+
+
+def discover_endpoint(fetcher: JsonFetcher, url: str, *, transport: str = "streamable-http") -> Discovery:
+    cards, lines, found = gather_cards(fetcher, url)
+    disc = choose_endpoint(cards, url, transport=transport)
+    disc.lines[:0] = lines
+    disc.found = found
+    if cards and cards[0].source == card_url_for(url):
+        disc.own = cards[0]
+    return disc

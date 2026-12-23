@@ -16,6 +16,8 @@ Extra scenario keys:
     require_bearer   reject requests without "Authorization: Bearer <this>" (401)
     www_authenticate the WWW-Authenticate header sent with that 401
     documents        {path: json} served on GET (metadata, server cards)
+    mcp_paths        answer MCP POSTs only on these paths, 404 elsewhere
+                     (default: every path)
     document_headers {path: {header: value}} sent with that document; a
                      "Content-Type" here replaces application/json, and a
                      request whose If-None-Match equals the "ETag" here gets 304
@@ -290,6 +292,9 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
                 msg = {"unparseable": raw.decode(errors="replace")}
             with server.lock:
                 server.requests.append(("POST", self.path, dict(self.headers), msg))
+            if s.get("mcp_paths") is not None and self.path.split("?", 1)[0] not in s["mcp_paths"]:
+                self._send(404)
+                return
             method = msg.get("method") if isinstance(msg, dict) else None
             if self._unauthorized(msg):
                 return

@@ -16,6 +16,7 @@ from .messages import JsonObject, as_obj
 from .sanitize import safe_json, sanitize, sanitize_any
 
 if TYPE_CHECKING:
+    from .cards import CardReport
     from .protocol import McpSession
     from .repl import SessionCache
 
@@ -65,7 +66,8 @@ def _capability_line(row: JsonObject) -> str:
     return f"  {sanitize_any(row['name']):<13} {green('yes'):<4} {dim(detail)}"
 
 
-def report(session: McpSession, cache: SessionCache | None = None) -> JsonObject:
+def report(session: McpSession, cache: SessionCache | None = None,
+           server_card: CardReport | None = None) -> JsonObject:
     """What the connection report says, as JSON-shaped data with server text as it was sent.
 
     Checks the session first, so `findings`, which holds all of them, is up to date."""
@@ -84,14 +86,15 @@ def report(session: McpSession, cache: SessionCache | None = None) -> JsonObject
         "extensions": as_obj(state.capabilities.get("extensions")),
         "client_capabilities": state.client_capabilities or session.client_capabilities(),
         "lists": {k: len(items) for k, items in cache.lists.items()} if cache is not None else None,
-        "features": [asdict(f) for f in facilities(session, cache.lists)] if cache is not None else None,
+        "features": [asdict(f) for f in facilities(session, cache.lists, server_card)] if cache is not None else None,
         "findings": [f.as_dict() for f in session.findings],
     }
 
 
-def print_report(session: McpSession, cache: SessionCache | None = None) -> None:
+def print_report(session: McpSession, cache: SessionCache | None = None,
+                 server_card: CardReport | None = None) -> None:
     """The start-up report: it lists only the findings not shown yet."""
-    data = report(session, cache)
+    data = report(session, cache, server_card)
     data["findings"] = [f.as_dict() for f in session.findings.take_unshown()]
     render_report(data)
 

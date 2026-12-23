@@ -226,7 +226,7 @@ return unsolicited task handles.
 | MCP Apps `io.modelcontextprotocol/ui` (SEP-1865) | Final | `text/html;profile=mcp-app` resources referenced from tool `_meta.ui.resourceUri`.  Driver: `/app` lists and saves (never renders) |
 | Skills extension (SEP-2640) | Final | `skills/list`, `skills/get`, `skill://` resources with digests.  Driver: `/skills`, digest-checked reads |
 | OAuth client credentials (SEP-1046, ext-auth) | Final | Driver: `--auth-flow client-credentials`.  Also in ext-auth (not implemented): enterprise-managed authorization (SEP-990), DPoP, WIF |
-| Server Cards (SEP-2127) | Final | `<mcp-url>/server-card`; AI Catalog at `/.well-known/ai-catalog.json`. **No official `/.well-known/mcp`.**  `supportedProtocolVersions` is per remote.  Driver: `--server-card` (HTTP GETs only: no MCP session, no login) and `/server-card`: schema, media type, CORS, caching and `304`, published secrets, catalog entries; compared with the live server when connected |
+| Server Cards (SEP-2127) | Final SEP; Beta in the extensions overview | `<mcp-url>/server-card`; AI Catalog at `/.well-known/ai-catalog.json`. **No official `/.well-known/mcp`.**  `supportedProtocolVersions` is per remote.  Driver: `--server-card` (HTTP GETs only: no MCP session, no login) and `/server-card`: schema, media type, CORS, caching and `304`, published secrets, catalog entries; compared with the live server when connected.  A URL with no path connects to the one same-origin endpoint its cards name (decision 0022) |
 
 ## Conformance suite
 

@@ -25,7 +25,7 @@ class Info(ViewCommand[JsonObject], name="/info", alias="/i", group="Diagnostics
     def provide(self, repl: Repl, a: Args) -> JsonObject:
         from ..report import report
 
-        return report(repl.session, repl.cache)
+        return report(repl.session, repl.cache, repl.server_card)
 
     def render(self, repl: Repl, data: JsonObject) -> None:
         from ..report import render_report

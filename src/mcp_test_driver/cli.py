@@ -148,6 +148,9 @@ def build_parser() -> argparse.ArgumentParser:
                    "  stdio  run the target as a subprocess\n"
                    "  http   Streamable HTTP, from 2025-03-26\n"
                    "  sse    HTTP+SSE, 2024-11-05 (deprecated)")
+    g.add_argument("--no-discover", dest="discover", action="store_false",
+                   help="connect to a URL with no path as given, without first reading its Server Card "
+                        "and AI Catalog to find the MCP endpoint")
     g.add_argument("--no-listen", dest="listen", action="store_false",
                    help="don't open the HTTP GET listening stream after initialize (2025-03-26 to 2025-11-25)")
     g.add_argument("--header", action="append", default=[], metavar="'NAME: VALUE'",
@@ -255,6 +258,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.protocol_version and not versions.is_known(args.protocol_version):
         print(f"Note: {args.protocol_version} is not a revision this client knows; "
               "offering it anyway.", file=sys.stderr)
+    if not discover_path(args):
+        sys.exit(2 if (args.check or args.probe or args.probe_versions) else 1)
     try:
         transport = make_transport(args)
     except ValueError as e:
@@ -274,6 +279,57 @@ def main(argv: list[str] | None = None) -> None:
             t.close()
 
 
+def discover_path(args: argparse.Namespace) -> bool:
+    """For a URL with no path, find the MCP endpoint from the origin's Server Cards (decision 0022).
+
+    Rewrites args.target[0] when a card names one endpoint on the same
+    origin.  Runs before the transport and OAuth exist, because the OAuth
+    resource and the token-cache key are taken from the URL.  False when
+    the cards name several servers and the user must choose.
+    """
+    from .cards import discover_endpoint, wants_discovery
+    from .fetch import JsonFetcher
+    from .sanitize import sanitize
+
+    target: list[str] = args.target
+    if (not args.discover or args.conformance_client or args.transport == "stdio" or len(target) != 1
+            or not wants_discovery(target[0])):
+        return True
+    try:
+        # The session's own NetConfig, so the cards and the session share one DNS answer (decision 0018).
+        net = args.net = NetConfig.from_env(proxy=args.proxy, ca_bundle=args.ca_bundle, insecure=args.insecure)
+    except ValueError:
+        return True  # make_transport reports it
+    url = target[0]
+    print(f"No path in {sanitize(url)}, so looking for its Server Card and AI Catalog "
+          "(--no-discover to skip):", file=sys.stderr)
+    disc = discover_endpoint(JsonFetcher(net=net), url,
+                             transport="sse" if args.transport == "sse" else "streamable-http")
+    for line in disc.lines:
+        print(line, file=sys.stderr)
+    if disc.ambiguous:
+        print(f"Error: the cards on {sanitize(url)} name {len(disc.candidates)} MCP endpoints; "
+              "run again with one of:", file=sys.stderr)
+        for cand, label in disc.candidates:
+            print(f"  {sanitize(cand)}  ({label})", file=sys.stderr)
+        return False
+    if disc.url == url and not disc.found:
+        print("  nothing found; connecting as given", file=sys.stderr)
+    target[0] = disc.url
+    args.card_report = disc.card_report()
+    return True
+
+
+def print_path_hint(url: str | None) -> None:
+    """After a failed connect to a URL with no path: /mcp is a common endpoint, though no spec reserves it."""
+    from .cards import wants_discovery
+    from .sanitize import sanitize
+
+    if url and wants_discovery(url):
+        print(f"Hint: {sanitize(url)} has no path, and many servers put MCP at /mcp: "
+              f"try {sanitize(url.rstrip('/'))}/mcp", file=sys.stderr)
+
+
 def make_transport(args: argparse.Namespace) -> Transport:
     from .transport import DEFAULT_TIMEOUT, HttpTransport, StdioTransport
     from .transport.base import set_trace_limit
@@ -281,8 +337,10 @@ def make_transport(args: argparse.Namespace) -> Transport:
 
     target: list[str] = args.target
     timeout = args.timeout or DEFAULT_TIMEOUT
-    # Built here (not only for HTTP targets) because OAuth and the REPL use it too.
-    args.net = NetConfig.from_env(proxy=args.proxy, ca_bundle=args.ca_bundle, insecure=args.insecure)
+    # Built here (not only for HTTP targets) because OAuth and the REPL use it too; discovery may
+    # have built it already, and its DNS pins must carry over.
+    if getattr(args, "net", None) is None:
+        args.net = NetConfig.from_env(proxy=args.proxy, ca_bundle=args.ca_bundle, insecure=args.insecure)
     is_url = target[0].startswith(("http://", "https://"))
     kind = args.transport if args.transport != "auto" else ("http" if is_url else "stdio")
     if kind in ("http", "sse"):
@@ -367,6 +425,7 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
         sys.exit(2 if batch else 1)
     except TransportError as e:
         print(f"Error: {e}", file=sys.stderr)
+        print_path_hint(session.transport.url)
         sys.exit(2 if batch else 1)
     except McpError as e:
         print(f"MCP error: {e}", file=sys.stderr)
@@ -375,6 +434,8 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
         print(f"Connection error: {e}", file=sys.stderr)
         sys.exit(2 if batch else 1)
     repl = Repl(session, net=args.net)
+    # What discovery read stands in for a first /server-card, so nothing asks for it again.
+    repl.server_card = getattr(args, "card_report", None)
     if batch:
         sys.exit(run_batch(session, repl, args))
     if args.conformance_client:
@@ -382,7 +443,7 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
     if not args.quiet:
         from .report import print_report
 
-        print_report(session, repl.cache)
+        print_report(session, repl.cache, repl.server_card)
     else:
         print_findings(session.findings.take_unshown())
     if args.exec:
@@ -474,7 +535,7 @@ def run_batch(session: McpSession, repl: Repl, args: argparse.Namespace) -> int:
         print(safe_json(json.loads(json.dumps(doc, default=str))))
         return 1 if failed else 0
     if not args.quiet:
-        print_report(session, repl.cache)
+        print_report(session, repl.cache, repl.server_card)
     for offered, result in version_rows:
         print(f"  offered {offered}: {result}")
     if probes:

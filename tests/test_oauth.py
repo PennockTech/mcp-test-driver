@@ -16,6 +16,7 @@ import urllib3
 
 from mcp_test_driver.commands import Args
 from mcp_test_driver.commands.web import AuthStatus
+from mcp_test_driver.diagnostics import DiagnosticLog
 from mcp_test_driver.negotiate import ConnectOptions, connect
 from mcp_test_driver.oauth import CIMD_CLIENT_ID, OAuthClient, OAuthError, OAuthOptions, pkce_pair, status_lines
 from mcp_test_driver.protocol import McpSession
@@ -390,3 +391,12 @@ def test_cli_client_credentials(fake_http) -> None:  # noqa: ANN001
     assert '"text": "authed"' in r.stdout
     assert "Logged in." in r.stderr
     assert "zq-s3cr3t-77" not in r.stdout + r.stderr  # never echoed, even with tracing
+
+
+def test_bare_host_refusal_names_the_endpoint(fake_http) -> None:  # noqa: ANN001
+    srv = fake_http({**SCEN, "oauth": {"cimd": True}})
+    client = OAuthClient(srv.origin, OAuthOptions(callback_port=0), DiagnosticLog(), open_url=browser)
+    # The bare host's 401 points at the metadata of the server at /mcp.
+    challenge = f'Bearer resource_metadata="{srv.origin}/.well-known/oauth-protected-resource/mcp"'
+    with pytest.raises(OAuthError, match="connect to it instead"):
+        client.login(challenge)

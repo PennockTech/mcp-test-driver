@@ -41,6 +41,7 @@ new decision supersedes one.
 | [0019](decisions/0019-token-cache-opt-in.md) | The OAuth token cache is opt-in (flag, env or config), lives in `$XDG_STATE_HOME`, and holds refresh tokens only, in 0600 files. |
 | [0020](decisions/0020-trace-history.md) | `/trace save` always writes the whole message; the trace history is bounded by one size budget, in which only the newest large message is kept whole. |
 | [0021](decisions/0021-shared-command-behaviour.md) | A builtin command is a class that declares its words; dispatch, parsing, usage, help, Tab and errors are derived from the declaration and never written per command. |
+| [0022](decisions/0022-bare-host-discovery.md) | A URL with no path moves to an endpoint its Server Cards name only on the same origin and only when one server is named; several are listed, never guessed. |
 
 Record a new decision when a change sets a rule that later work must
 respect, or reverses one above: copy

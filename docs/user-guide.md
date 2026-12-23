@@ -267,6 +267,16 @@ private endpoints published in it, its icons, and catalog entries.
 Cards linked from the catalog are fetched only from the catalog's own
 origin.
 
+**A URL with no path**, such as `https://example.com`, is checked
+against these documents before connecting.  If a card lists that URL,
+it is used as typed; if the cards name one endpoint on the same origin
+(same scheme, host and port), such as `https://example.com/mcp`, the
+driver says so and connects there, and logs in for that URL.  If they
+name several servers, the driver lists them and stops, so you choose.
+`--no-discover` connects as typed.  A remote on another origin is
+never used.  What was read is kept, so `/features` and `/icon` know
+the card (or that there is none) without fetching again.
+
 ## Authorization
 
 **Static credentials:** `--bearer-env VAR` (the token stays out of argv)

@@ -291,3 +291,161 @@ class TestNoLogin:
         srv = fake_http({"require_bearer": "secret", "tools": SAMPLE_TOOLS})
         r = _cli("--check", srv.url)
         assert "--server-card" in r.stderr
+
+
+ORIGIN = "https://mcp.example.com"
+
+
+def _found(name: str, *remotes: tuple[str, str]) -> cards.FoundCard:
+    return cards.FoundCard(name, f"{ORIGIN}/server-card",
+                           _card(name=name, remotes=[{"type": t, "url": u} for t, u in remotes]))
+
+
+class TestChooseEndpoint:
+    @pytest.mark.parametrize("url,wanted", [
+        ("https://h.example", True), ("https://h.example/", True), ("http://127.0.0.1:8080", True),
+        ("https://h.example/mcp", False), ("https://h.example/?x=1", False), ("python3", False),
+    ])
+    def test_wants_discovery(self, url: str, wanted: bool) -> None:
+        assert cards.wants_discovery(url) is wanted
+
+    def test_nothing_found_keeps_url(self) -> None:
+        d = cards.choose_endpoint([], ORIGIN)
+        assert d.url == ORIGIN and not d.found and not d.ambiguous
+
+    def test_listed_bare_host_wins(self) -> None:
+        # The typed URL is a remote, so a longer one never replaces it.
+        fc = _found("com.example/a", ("streamable-http", f"{ORIGIN}/mcp"), ("streamable-http", f"{ORIGIN}/"))
+        other = _found("com.example/b", ("streamable-http", f"{ORIGIN}/b/mcp"))
+        d = cards.choose_endpoint([other, fc], ORIGIN)
+        assert d.url == ORIGIN and not d.ambiguous
+
+    def test_one_card_first_remote(self) -> None:
+        fc = _found("com.example/a", ("sse", f"{ORIGIN}/sse"), ("streamable-http", f"{ORIGIN}/mcp"),
+                    ("streamable-http", f"{ORIGIN}/v2/mcp"))
+        d = cards.choose_endpoint([fc], ORIGIN)
+        assert d.url == f"{ORIGIN}/mcp" and "com.example/a" in "\n".join(d.lines)
+
+    def test_sse_transport_picks_sse_remote(self) -> None:
+        fc = _found("com.example/a", ("streamable-http", f"{ORIGIN}/mcp"), ("sse", f"{ORIGIN}/sse"))
+        assert cards.choose_endpoint([fc], ORIGIN, transport="sse").url == f"{ORIGIN}/sse"
+
+    @pytest.mark.parametrize("remote", [
+        "http://mcp.example.com/mcp",  # scheme downgrade
+        "https://mcp.example.com:8443/mcp",  # another port
+        "https://other.example.com/mcp",  # another host
+        "https://{tenant}.mcp.example.com/mcp",  # needs variables
+        "{base}/mcp",
+    ])
+    def test_never_leaves_the_origin(self, remote: str) -> None:
+        d = cards.choose_endpoint([_found("com.example/a", ("streamable-http", remote))], ORIGIN)
+        assert d.url == ORIGIN and d.found and "not used" in "\n".join(d.lines)
+
+    def test_default_port_is_the_same_origin(self) -> None:
+        d = cards.choose_endpoint([_found("com.example/a", ("streamable-http", f"{ORIGIN}:443/mcp"))], ORIGIN)
+        assert d.url == f"{ORIGIN}:443/mcp"
+
+    def test_two_servers_are_not_guessed(self) -> None:
+        a = _found("com.example/a", ("streamable-http", f"{ORIGIN}/mcp"))
+        b = _found("com.example/admin", ("streamable-http", f"{ORIGIN}/mcp-admin"))
+        d = cards.choose_endpoint([a, b], ORIGIN)
+        assert d.ambiguous and d.url == ORIGIN
+        assert d.candidates == [(f"{ORIGIN}/mcp", "com.example/a"), (f"{ORIGIN}/mcp-admin", "com.example/admin")]
+
+    def test_same_endpoint_in_two_cards_is_one(self) -> None:
+        a = _found("com.example/a", ("streamable-http", f"{ORIGIN}/mcp"))
+        b = _found("com.example/a", ("streamable-http", f"{ORIGIN}/mcp/"))
+        d = cards.choose_endpoint([a, b], ORIGIN)
+        assert not d.ambiguous and d.url == f"{ORIGIN}/mcp"
+
+
+class TestDiscoverCli:
+    def _posts(self, srv: Any) -> set[str]:
+        return {p for (m, p, _, _) in srv.requests if m == "POST"}
+
+    def test_catalog_card_names_the_endpoint(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS, "mcp_paths": ["/mcp"]})
+        mine = _card(remotes=[{"type": "streamable-http", "url": srv.url}])
+        srv.scenario["documents"] = {"/.well-known/ai-catalog.json": {"specVersion": "1.0", "entries": [
+            {"identifier": "urn:air:example.com:mcp:weather", "type": cards.CARD_MEDIA_TYPE,
+             "url": f"{srv.origin}/cards/weather"}]}, "/cards/weather": mine}
+        r = _cli("--quiet", "--no-trace", "-c", "/list", "-c", "/features", srv.origin)
+        assert r.returncode == 0, r.stderr
+        assert f"using {srv.url}" in r.stderr and "--no-discover" in r.stderr
+        assert self._posts(srv) == {"/mcp"}
+        # What discovery read is kept: /features knows the card without fetching it again.
+        assert self._card_status(r.stdout) == "yes"
+        assert [p for (m, p, _, _) in srv.requests if m == "GET" and p == "/cards/weather"] == ["/cards/weather"]
+
+    def test_nothing_found_is_remembered(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS})
+        r = _cli("--quiet", "--no-trace", "-c", "/features", srv.origin)
+        assert r.returncode == 0, r.stderr
+        assert self._card_status(r.stdout) == "no"
+
+    @staticmethod
+    def _card_status(out: str) -> str:
+        row = next(line for line in out.splitlines() if line.strip().startswith("server card"))
+        return row.split()[2]
+
+    def test_card_at_root_lists_root(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS})
+        srv.scenario["documents"] = {"/server-card": _card(remotes=[
+            {"type": "streamable-http", "url": srv.origin + "/"}, {"type": "streamable-http", "url": srv.url}])}
+        r = _cli("--quiet", "--no-trace", "-c", "/list", srv.origin)
+        assert r.returncode == 0, r.stderr
+        assert "connecting to it as given" in r.stderr and self._posts(srv) == {"/"}
+
+    def test_no_discover(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"tools": SAMPLE_TOOLS, "documents": {"/server-card": _card()}})
+        r = _cli("--quiet", "--no-trace", "--no-discover", "-c", "/list", srv.origin)
+        assert r.returncode == 0, r.stderr
+        assert not any(m == "GET" and "card" in p for (m, p, _, _) in srv.requests)
+
+    def test_ambiguous_stops(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({})
+        srv.scenario["documents"] = {"/.well-known/ai-catalog.json": {"specVersion": "1.0", "entries": [
+            {"identifier": f"urn:air:example.com:mcp:{n}", "type": cards.CARD_MEDIA_TYPE,
+             "data": _card(name=f"com.example/{n}", remotes=[{"type": "streamable-http",
+                                                               "url": f"{srv.origin}/{n}/mcp"}])}
+            for n in ("one", "two")]}}
+        r = _cli("--no-trace", "-c", "/list", srv.origin)
+        assert r.returncode == 1
+        assert "name 2 MCP endpoints" in r.stderr and f"{srv.origin}/two/mcp" in r.stderr
+        assert not self._posts(srv)
+
+    def test_nothing_found_hints_mcp(self, fake_http) -> None:  # noqa: ANN001
+        srv = fake_http({"mcp_paths": ["/mcp"]})
+        r = _cli("--no-trace", "-c", "/list", srv.origin)
+        assert r.returncode == 1
+        assert "nothing found; connecting as given" in r.stderr
+        assert f"try {srv.origin}/mcp" in r.stderr
+
+    def test_oauth_resource_is_the_discovered_url(self, fake_http) -> None:  # noqa: ANN001
+        import os
+
+        srv = fake_http({"tools": SAMPLE_TOOLS, "oauth": {"clients": {"m2m": "s3cr3t"}}})
+        srv.scenario["documents"] = {"/server-card": _card(remotes=[{"type": "streamable-http", "url": srv.url}])}
+        r = subprocess.run(
+            [sys.executable, "-m", "mcp_test_driver", "--quiet", "--no-trace", "--auth-flow", "client-credentials",
+             "--client-id", "m2m", "--client-secret-env", "M2M_SECRET", "-c", "/list", srv.origin],
+            capture_output=True, text=True, timeout=60, env={**os.environ, "M2M_SECRET": "s3cr3t"})
+        assert r.returncode == 0, r.stderr
+        tokens = [d for k, d in srv.auth.log if k == "token"]
+        assert tokens and all(t["resource"] == srv.url for t in tokens)
+
+    def test_discovery_and_session_share_dns_pins(self, fake_http) -> None:  # noqa: ANN001
+        from mcp_test_driver import cli
+
+        # "localhost" is pinned (an IP literal would not be), so this shows one resolution per session.
+        srv = fake_http({"tools": SAMPLE_TOOLS, "host": "localhost"})
+        srv.scenario["documents"] = {"/server-card": _card(remotes=[{"type": "streamable-http", "url": srv.url}])}
+        args = cli.build_parser().parse_args([srv.origin])
+        assert cli.discover_path(args) and args.target == [srv.url]
+        pinned = args.net.pins.pinned("localhost")
+        assert pinned is not None
+        transport = cli.make_transport(args)
+        try:
+            assert transport.net is args.net and args.net.pins.pinned("localhost") == pinned
+        finally:
+            transport.close()

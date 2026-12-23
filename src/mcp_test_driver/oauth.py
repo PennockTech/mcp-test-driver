@@ -50,7 +50,7 @@ from .auth_diag import (
 )
 from .color import bold, cyan, dim, eprint, red, yellow
 from .diagnostics import DiagnosticLog, Level
-from .fetch import Fetched, JsonFetcher
+from .fetch import Fetched, JsonFetcher, same_origin
 from .net import HttpClient, NetConfig
 from .messages import JsonObject, as_obj
 from .sanitize import sanitize, sanitize_any
@@ -363,9 +363,14 @@ class OAuthClient:
         prm = as_obj(disc.prm)
         resource = prm.get("resource")
         if isinstance(resource, str) and not resource_covers(resource, self.mcp_url):
+            hint = ""
+            if same_origin(resource, self.mcp_url) and urlsplit(self.mcp_url).path in ("", "/"):
+                # A bare host fronting one server: its metadata says where the server is.
+                hint = "; if that is the MCP endpoint, connect to it instead"
             raise OAuthError(
                 f"refusing to log in: protected resource metadata names {sanitize(resource)!r}, "
                 f"not this server ({sanitize(self.resource)!r}); a token for it could be misused (RFC 9728 §3.3)"
+                + hint
             )
         meta = as_obj(disc.as_metadata)
         if meta and disc.as_url and meta.get("issuer") != disc.issuer:

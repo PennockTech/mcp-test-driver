@@ -1,6 +1,6 @@
 # 0008: Never follow, open or render what a server points at
 
-Status: Accepted (2026-11-12)
+Status: Accepted (2026-11-12); server cards on start-up for a URL with no path: 0022
 
 ## Context
 
