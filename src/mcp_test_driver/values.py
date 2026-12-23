@@ -635,3 +635,71 @@ def completions(repl: Repl, text: str) -> list[tuple[str, str]]:
         out = [(f"{prefix}[{i}]", f"{_kind(x)}, {_detail(x)}") for i, x in enumerate(v[:50])
                if f"{prefix}[{i}]".startswith(text)]
     return out
+
+
+# ── ${...} in tool arguments (decision 0026) ───────────────────────────
+
+
+def expand(repl: Repl, value: JsonValue, where: str = "") -> JsonValue:
+    """Replace each `${ref}` in the string values of parsed tool arguments.
+
+    A string that is one `${ref}` and nothing else becomes the value it
+    names, of whatever type: `key=${x.results[0]}` sends the object.  A
+    `${ref}` inside longer text is spliced in, a string as itself and
+    anything else as compact JSON.  `$${` is a literal `${`.  Only the
+    braced form expands, so `$5` typed today still means "$5".  Keys are
+    never expanded.
+    """
+    if isinstance(value, dict):
+        return {k: expand(repl, v, f"{where}.{k}" if where else k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [expand(repl, v, f"{where}[{i}]") for i, v in enumerate(value)]
+    if not isinstance(value, str) or "${" not in value:
+        return value
+    try:
+        return _expand_text(repl, value)
+    except RefError as e:
+        raise RefError(f"In {sanitize(where) or 'the arguments'}: {e}") from e
+
+
+def _expand_text(repl: Repl, text: str) -> JsonValue:
+    pieces: list[JsonValue] = []
+    literal: list[str] = []
+    i = 0
+    while i < len(text):
+        if text.startswith("$${", i):
+            literal.append("${")
+            i += 3
+        elif text.startswith("${", i):
+            value, i = _braced(repl, text, i)
+            if literal:
+                pieces.append("".join(literal))
+                literal = []
+            pieces.append(value)
+        else:
+            literal.append(text[i])
+            i += 1
+    if literal:
+        pieces.append("".join(literal))
+    if len(pieces) == 1 and not literal and text.startswith("${"):
+        return pieces[0]  # the whole string was one reference: send its value as it is
+    return "".join(p if isinstance(p, str) else json.dumps(p, ensure_ascii=False, separators=(",", ":"))
+                   for p in pieces)
+
+
+def _braced(repl: Repl, text: str, start: int) -> tuple[JsonValue, int]:
+    """Read `${ref}` at text[start]; the `$` may be left out: `${.nextCursor}`, `${3}`, `${x.y}`."""
+    body = text[start + 2:]
+    shift = 0 if body.startswith("$") else 1
+    inner = body if shift == 0 else "$" + body
+    ref, end = scan_ref(inner, 0)
+    if inner[end:end + 1] != "}":
+        rest = inner[end:]
+        raise RefError(f"Cannot read {sanitize(text[start:])!r}: expected }} after the reference"
+                       + (f", not {sanitize(rest[:20])!r}." if rest else "."))
+    if ref.keys:
+        raise RefError(f"{sanitize(ref.text)}: :keys lists what is inside for you to read; it is not sent.")
+    node = resolve(repl, ref)
+    if isinstance(node, (Tree, ResultsNode)):
+        raise RefError(f"{sanitize(ref.text)} is part of the $MCP tree, not a value to send; name one of its fields.")
+    return plain(node), start + 2 + end - shift + 1

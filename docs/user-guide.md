@@ -51,6 +51,11 @@ mcp> $leftwards.results[0].name
 - `/result`, `/result show`, `/result list` and `/result save` take a
   result first (`/result show $3 2`); without one they mean the last
   response.
+- In a tool line, `${ref}` sends what a reference names: `unicode_search
+  query=LEFTWARD cursor=${.nextCursor}` asks for the next page, and
+  `item=${x.items[0]}` sends the object itself, not its text.  Inside
+  longer text the value is spliced in.  Only the braced form expands;
+  write `$${` for a literal `${`.
 - The hint shows only at an interactive prompt; `/hints off` hides it.
 
 To query with a real tool, pipe a value to it: `$leftwards | jq -r

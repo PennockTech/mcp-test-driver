@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from . import commands
 from .color import bold, colour_json, dim, red
@@ -26,7 +26,7 @@ from .render import render_error, render_response
 from .report import resume_line
 from .sanitize import safe_json, sanitize
 from .tracelog import HISTORY
-from .values import RefError, Result, Values
+from .values import RefError, Result, Values, expand
 from .transport import AuthRequiredError, SessionExpiredError, TransportError
 from .transport.params import param_headers
 from .versions import Feature
@@ -432,6 +432,7 @@ class Repl:
             arguments = parse_args(rest)
         except (json.JSONDecodeError, ValueError) as exc:
             raise commands.CommandError(f"Could not parse arguments: {exc}") from exc
+        arguments = cast("dict[str, Any]", expand(self, arguments))
         headers = None
         if self.session.transport.kind == "http" and self.session.spec.has(Feature.METHOD_HEADERS):
             headers = param_headers(state.tool_schemas.get(name, {}), arguments) or None

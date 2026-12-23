@@ -184,10 +184,27 @@ def set_value_source(source: ValueSource | None) -> None:
     value_source = source
 
 
+def _open_reference(text: str) -> int:
+    """Where an unclosed `${` starts in a tool argument word (`cursor=${.next`), or -1."""
+    at = text.rfind("${")
+    if at < 0 or "}" in text[at:] or text[at - 1:at] == "$":
+        return -1
+    return at
+
+
 def _value_matches(rl: ReadlineModule, text: str) -> list[str]:
-    """`$` words: variables, result numbers, $MCP fields and keys inside values, with notes."""
-    pairs = value_source(text) if value_source is not None else []
-    notes = dict(pairs)
+    """`$` words: variables, result numbers, $MCP fields and keys inside values, with notes.
+
+    Inside a tool argument, `key=${ref` completes the reference the same
+    way; the `$` after the brace may be left out, as `${.nextCursor}`.
+    """
+    prefix, ref, added = "", text, 0
+    if not text.startswith("$") and (at := _open_reference(text)) >= 0:
+        prefix, ref = text[:at + 2], text[at + 2:]
+        if not ref.startswith("$"):
+            ref, added = "$" + ref, 1
+    pairs = value_source(ref) if value_source is not None else []
+    notes = {prefix + word[added:]: note for word, note in pairs}
     hook = getattr(rl, "set_completion_display_matches_hook", None)
     if hook is not None:
         hook(partial(_show_notes, rl, notes) if notes else None)
@@ -276,7 +293,8 @@ def make_completer(state: CompletionState):  # noqa: ANN201
             hook = getattr(rl, "set_completion_display_matches_hook", None)
             if hook is not None:
                 hook(None)  # only `$` words get the listing with notes
-        if text.startswith("$"):
+        values = text.startswith("$") or _open_reference(text) >= 0
+        if values:
             matches = _value_matches(rl, text) if idx == 0 else _last_values
         elif begin == 0 or not before:
             matches = sorted(c for c in state.all_first_words if c.startswith(text))
@@ -297,7 +315,7 @@ def make_completer(state: CompletionState):  # noqa: ANN201
             else:
                 matches = []
 
-        if idx == 0 and text.startswith("$"):
+        if idx == 0 and values:
             _last_values[:] = matches
         return matches[idx] if idx < len(matches) else None
 
