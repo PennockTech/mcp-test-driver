@@ -40,6 +40,13 @@ care about, without a query language built into the driver.
   step taken from the data.  Never under `--exec`, `--json`, `-q` or
   without a terminal; `/hints off` turns it off.  One shape summary feeds
   the hint, `:keys` and Tab.
+- `$ref | cmd` sends the value to `/bin/sh -c cmd` as plain JSON, exact,
+  never sanitized.  The command's stderr is always captured and printed
+  through `sanitize()`; so is its stdout, except after `|!`, which hands
+  the terminal to a pager.  `/var show`, `/result` and `/result show`
+  pipe the same way; a `|` in a tool's arguments, or after a command
+  that shows no value, is left alone.  Colour on JSON we print is ours,
+  added after `safe_json()`, and only on a terminal.
 - Server data stays as sent in the store; everything printed from it
   goes through `sanitize()` / `safe_json()` (0004), names and keys in our
   own error messages included.

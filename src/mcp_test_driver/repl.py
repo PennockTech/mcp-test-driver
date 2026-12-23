@@ -10,7 +10,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from . import commands
-from .color import bold, dim, red
+from .color import bold, colour_json, dim, red
 from .completion import (
     CompletionState,
     readline_info,
@@ -157,7 +157,7 @@ def show_node(repl: Repl, node: Any) -> None:
         for key, desc in plain(node).items():
             print(f"  {node.name}.{key:<10} {dim(desc)}")
         return
-    print(safe_json(plain(node)))
+    print(colour_json(safe_json(plain(node))))
 
 
 def usage_text(cmd: type[commands.Command] | None) -> str:
@@ -273,6 +273,8 @@ class Repl:
         if cmd is None or cmd.name != "/trace":  # reading the history should not fill it
             HISTORY.comment(line)
         try:
+            if self.pipe_line(line, word, rest, cmd):
+                return True
             if word.startswith("$"):
                 self.value_line(line)
                 return True
@@ -317,6 +319,31 @@ class Repl:
         except Exception as e:
             self.failures += 1
             print(red(f"Unexpected error: {type(e).__name__}: {sanitize(str(e))}"))
+        return True
+
+    def pipe_line(self, line: str, word: str, rest: str, cmd: type[commands.Command] | None) -> bool:
+        """`$ref | cmd`, or a command that shows a value, piped: run it and return True.
+
+        A `|` anywhere else (a tool's arguments, a command that cannot pipe) is left alone."""
+        from . import pipes
+        from .values import parse_ref, plain
+
+        pipe = pipes.split(line)
+        if pipe is None:
+            return False
+        left_rest = pipe.left.split(None, 1)[1] if " " in pipe.left else ""
+        if word.startswith("$"):
+            data = pipes.as_json(plain(resolve_ref(self, parse_ref(pipe.left))))
+        elif cmd is not None and cmd.pipe_target(left_rest) is not None:
+            data = cmd.dispatch_pipe(self, left_rest)
+        else:
+            return False
+        if not pipe.command:
+            raise commands.CommandError("Name a command after |, as $ | jq .")
+        status = pipes.run(data, pipe)
+        if status:
+            self.failures += 1
+            print(red(f"Exited with status {status}: {sanitize(pipe.command)}"))
         return True
 
     def value_line(self, line: str) -> None:

@@ -353,6 +353,34 @@ class Command:
         """Do the command; return False only to end the REPL."""
         raise UsageError
 
+    def pipe_data(self, repl: Repl, a: Args) -> bytes:
+        """What `command | outside-command` sends: a command that shows a value implements it."""
+        raise CommandError(f"{self.path()} cannot be piped; pipe a value, as $ref | jq .")
+
+    @classmethod
+    def pipes(cls) -> bool:
+        """Whether the command can send its value down a pipe."""
+        return any("pipe_data" in vars(c) for c in cls.__mro__ if c is not Command and issubclass(c, Command))
+
+    @classmethod
+    def pipe_target(cls, rest: str) -> type[Command] | None:
+        """The (sub)command these words select, if it can be piped; never raises."""
+        try:
+            target, _ = cls._select(rest)
+        except UsageError:
+            return None
+        return target if target.pipes() else None
+
+    @classmethod
+    def dispatch_pipe(cls, repl: Repl, rest: str) -> bytes:
+        target, rest = cls._select(rest)
+        try:
+            return target().pipe_data(repl, parse(target.params, target.flags, rest))
+        except UsageError as e:
+            if e.command is None:
+                e.command = target
+            raise
+
     @classmethod
     def has_own_form(cls) -> bool:
         """Whether the command does something itself, beyond holding subcommands."""

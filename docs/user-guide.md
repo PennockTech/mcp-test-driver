@@ -53,6 +53,14 @@ mcp> $leftwards.results[0].name
   response.
 - The hint shows only at an interactive prompt; `/hints off` hides it.
 
+To query with a real tool, pipe a value to it: `$leftwards | jq -r
+'.results[].name'`.  The command gets the value as JSON and runs under
+`/bin/sh`; what it prints is cleaned of escape sequences, as server text
+is.  `|!` instead of `|` gives a pager the terminal (`$ |! less -R`,
+`$ |! jless`); its errors are still cleaned.  `/var show`, `/result` and
+`/result show` can be piped too; `/result show $3 2 | file -` sends block
+2's octets.  Ctrl-Z and `fg` stop and resume the pager with the REPL.
+
 ## Protocol eras and revisions
 
 MCP has two eras: the `initialize` handshake (2024-11-05 to 2025-11-25)

@@ -72,6 +72,9 @@ A mistake in the declaration is a `TypeError` at import that points here.
    sanitize it in `render()`; never put a secret in the data.  A flag
    that only changes the printing (`/trace list -w`) is read in
    `render()`, from `self.args`.
+   A command that shows one value can also implement `pipe_data(repl,
+   a)`, returning the octets that `/cmd ... | outside-command` sends;
+   the REPL then pipes it like a `$` reference (`/var show`, `/result`).
    Their `run()` is `typing.final`; overriding it is refused at import,
    and so is a named command that leaves an abstract method out.  If
    several commands would share a new behaviour, add a base to

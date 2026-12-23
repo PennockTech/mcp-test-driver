@@ -39,3 +39,25 @@ class TestColour:
 
         result = _colour("36", "test", FakeTTY())
         assert "\033[36m" in result
+
+
+class TestColourJson:
+    def test_plain_without_a_terminal(self) -> None:
+        from mcp_test_driver.color import colour_json
+
+        assert colour_json('{"a": 1}') == '{"a": 1}'
+
+    def test_keys_strings_numbers_and_literals(self, monkeypatch) -> None:  # noqa: ANN001
+        import sys
+
+        from mcp_test_driver.color import colour_json
+
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        text = '{\n  "k\\"ey": ["v 1", -2.5e3, true, null]\n}'
+        painted = colour_json(text)
+        assert '\033[34;1m"k\\"ey"\033[0m:' in painted
+        assert '\033[32m"v 1"\033[0m' in painted  # the 1 inside the string is not a number
+        assert "\033[36m-2.5e3\033[0m" in painted and "\033[35mnull\033[0m" in painted
+        import re
+
+        assert re.sub(r"\033\[[0-9;]*m", "", painted) == text

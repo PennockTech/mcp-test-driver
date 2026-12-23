@@ -36,6 +36,7 @@ src/mcp_test_driver/
   tracelog.py    the trace history: recent messages kept whole and numbered, for /trace list|show|save
   skillfiles.py  skills as directories: naming them, and safe local paths for their files
   results.py     a result split into numbered blocks, their safe file names, manifest and zip
+  pipes.py       sending a value to an outside command ($x | jq), its output sanitized
   values.py      numbered results, variables, `$` references and paths, the $MCP tree, hints and :keys
   provenance.py  writing new or replacement files, with provenance attributes (xdg, macOS quarantine)
   auth_diag.py   OAuth discovery (PRM, AS metadata) and its checks

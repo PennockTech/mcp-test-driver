@@ -22,6 +22,8 @@ Assume the server is hostile.  Tests for these defences are in
 | Running code or opening pages on the user's machine | URLs are never opened; HTML and images are never rendered | `interactive.py`, `commands/ext.py`, `commands/web.py` |
 | Fetching an icon from somewhere else | `/icon save` fetches only from the origin that named the icon; stdio servers only `data:` icons | `icons.py` |
 | Clobbering a file, or writing through a symlink | Saved files are created with `O_EXCL` and `O_NOFOLLOW`; `-f` writes a new file and renames it over the old | `provenance.py` |
+| Escapes reaching the terminal through an outside command (`$x \| jq -r .name`) | The command's stderr is always captured and sanitized; its stdout too, except after `\|!`, which the user chose for a pager | `pipes.py` |
+| Shadowing a `$` reference with a tool named `$x` | A leading `$` is stripped from tool names, as `/` is | `commands/base.py` |
 | Path traversal through server-named files | `/skills save` takes each file's path only from under the skill's root, refuses empty, `.`, `..` and encoded-separator segments, and writes through directory fds opened with `O_NOFOLLOW` | `skillfiles.py` |
 
 ## Displaying server text

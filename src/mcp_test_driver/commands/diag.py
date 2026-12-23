@@ -14,7 +14,8 @@ from ..render import human_size, render_block, render_resource_contents, render_
 from ..results import MANIFEST, Block, blocks_of, manifest, zip_of
 from ..sanitize import safe_json, sanitize
 from ..values import Result as StoredResult
-from ..values import is_ref, resolve
+from ..values import is_ref, resolve, value_of
+from ..pipes import as_json
 from . import Args, Command, CommandError, ListCommand, Param, ViewCommand
 from .saving import UNTRUSTED_MANY, Payload, SaveCommand, Tree, TreeFile, server_provenance
 
@@ -90,6 +91,15 @@ class Result(ViewCommand[JsonObject | None], name="/result", hidden_alias=("/las
     def render(self, repl: Repl, data: JsonObject | None) -> None:
         print(safe_json(data))
 
+    def pipe_data(self, repl: Repl, a: Args) -> bytes:
+        return as_json(_needed(_response(repl, a)))
+
+
+def _needed(response: JsonObject | None) -> JsonObject:
+    if response is None:
+        raise CommandError("No response yet.")
+    return response
+
 
 def _response(repl: Repl, a: Args) -> JsonObject | None:
     """The response a /result command is about: the result named, else the last one."""
@@ -143,6 +153,20 @@ class ResultShow(Command, parent=Result, name="show",
             print(dim("No response yet."))
             return
         _show(response, _blocks(repl, a), a.opt_text("n"))
+
+    def pipe_data(self, repl: Repl, a: Args) -> bytes:
+        """The value, as JSON; with n, block n's octets (text as UTF-8, data decoded)."""
+        response = _needed(_response(repl, a))
+        n = a.opt_text("n")
+        if n is None:
+            return as_json(value_of(response, repl.values.results.mode))
+        blocks = _blocks(repl, a)
+        if not (n.isdigit() and 1 <= int(n) <= len(blocks)):
+            raise CommandError(f"No block {sanitize(n)!r}: the response has {len(blocks)} (/result list).")
+        b = blocks[int(n) - 1]
+        if b.data is None:
+            raise CommandError(f"Block {b.number} has no content to send: {b.note}.")
+        return b.data
 
 
 class ResultSave(SaveCommand, parent=Result, name="save",

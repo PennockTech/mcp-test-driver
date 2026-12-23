@@ -12,8 +12,9 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from ..color import bold, dim
+from ..color import bold, colour_json, dim
 from ..messages import JsonObject, JsonValue
+from ..pipes import as_json
 from ..render import human_size
 from ..sanitize import safe_json, sanitize
 from ..tracelog import serialize
@@ -99,7 +100,10 @@ class VarShow(ViewCommand[JsonValue], parent=Var, name="show", summary="show wha
         return results_listing(repl) if isinstance(node, ResultsNode) else plain(node)
 
     def render(self, repl: Repl, data: JsonValue) -> None:
-        print(safe_json(data))
+        print(colour_json(safe_json(data)))
+
+    def pipe_data(self, repl: Repl, a: Args) -> bytes:
+        return as_json(self.provide(repl, a))
 
 
 class VarKeys(ListCommand, parent=Var, name="keys",

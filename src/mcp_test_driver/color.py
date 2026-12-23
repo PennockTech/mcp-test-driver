@@ -2,6 +2,7 @@
 
 """ANSI color helpers for terminal output."""
 
+import re
 import sys
 from typing import IO
 
@@ -58,3 +59,20 @@ def cyan_out(s: str) -> str:
 
 def yellow_out(s: str) -> str:
     return _out("33", s)
+
+
+_JSON_TOKEN = re.compile(r'("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b')
+
+
+def _paint(m: re.Match[str]) -> str:
+    if m[1] is not None:
+        return f"\033[34;1m{m[1]}\033[0m{m[2]}" if m[2] else f"\033[32m{m[1]}\033[0m"
+    if m[3] is not None:
+        return f"\033[36m{m[3]}\033[0m"
+    return f"\033[35m{m[4]}\033[0m"
+
+
+def colour_json(text: str) -> str:
+    """Colour JSON for the terminal: keys, strings, numbers and literals; plain without one.
+    Colour the output of safe_json(): every escape code in the result is then our own."""
+    return _JSON_TOKEN.sub(_paint, text) if sys.stdout.isatty() else text
