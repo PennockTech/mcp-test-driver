@@ -56,9 +56,12 @@ the tag:
 
 ```sh
 git push origin main
-task release:check      # then `gh run watch`; wait for it to pass
-git push origin vX.Y.Z
+task release:check && git push origin vX.Y.Z
 ```
+
+`task release:check` waits for the run it starts and fails unless that run
+passes.  It needs `GH_TOKEN` in the environment and `gh` 2.87 or later.
+`task release:check:no-wait` starts the run and returns at once.
 
 The tag push runs `.github/workflows/release.yaml`: it checks the tag
 against `pyproject.toml`, runs the tests on Linux and macOS, drafts a

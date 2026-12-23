@@ -178,11 +178,44 @@ tasks:
       fi
 
   release:check:
+    # Succeeds only if the check does, so that it can guard a tag push:
+    #   task release:check && git push origin vX.Y.Z
+    desc: "Dry-run the release build in GitHub Actions and wait for the result (default ref: main; or: task release:check -- REF)"
+    silent: true
+    env:
+      task_exe: "{{.TASK_EXE}}"
+      task_name: "{{.TASK}}"
+      ref: '{{.CLI_ARGS | default "main"}}'
+    cmd: |-2
+      set -euo pipefail
+      url="$("$task_exe" release:check:no-wait -- "$ref")"
+      run_id="${url##*/actions/runs/}"
+      if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+        # Never guess at "the latest run": it might be somebody else's.
+        echo >&2 "${task_exe}: ${task_name}: dispatched, but gh did not say which run it started (needs gh 2.87 or later)"
+        echo >&2 "Do not push the release tag until that run passes."
+        exit 69 # EX_UNAVAILABLE
+      fi
+      # gh's default of 3 seconds could use up the hourly API limit on a long run.
+      if ! gh run watch "$run_id" --exit-status --interval 15; then
+        echo >&2 "${task_exe}: ${task_name}: the release check on ${ref@Q} failed, or could not be followed to its end: ${url}"
+        echo >&2 "Do not push the release tag.  If only the watching failed, resume with:"
+        echo >&2 "  gh run watch ${run_id} --exit-status"
+        exit 1
+      fi
+      echo "The release check on ${ref@Q} passed: ${url}"
+
+  release:check:no-wait:
     # The runner image and the Python that setup-python picks change between
     # releases without any commit here, so green CI does not mean a tag push
     # would build.  This dispatches the release build without publishing.
-    desc: "Dry-run the release build in GitHub Actions (default ref: main; or: task release:check -- REF)"
+    #
+    # Only the run's URL goes to stdout, because release:check reads it.
+    desc: "Start the release:check dry run without waiting for it (default ref: main; or: task release:check:no-wait -- REF)"
     silent: true
+    preconditions:
+      - sh: '[[ -n "${GH_TOKEN:-}" ]]'
+        msg: "GH_TOKEN must be set in the environment, for the GitHub CLI (gh) to use"
     env:
       task_exe: "{{.TASK_EXE}}"
       task_name: "{{.TASK}}"
@@ -193,9 +226,11 @@ tasks:
         echo >&2 "${task_exe}: ${task_name}: needs the GitHub CLI (gh)"
         exit 69 # EX_UNAVAILABLE
       fi
-      gh workflow run release-check.yaml --ref "$ref"
-      echo "Dispatched the release check on ${ref@Q}.  Follow it with:  gh run watch"
-      echo "Push the release tag only once it passes."
+      # Captured because gh prints the bare URL only when not on a terminal.
+      url="$(gh workflow run release-check.yaml --ref "$ref")"
+      echo >&2 "Dispatched the release check on ${ref@Q}.  Follow it with:  gh run watch ${url##*/}"
+      echo >&2 "Push the release tag only once it passes."
+      if [[ -n "$url" ]]; then printf '%s\n' "$url"; fi
 
   release:commits-and-tag:
     # Deliberately DOES NOT PUSH: a human must review for sanity.  Pushing the
@@ -261,8 +296,8 @@ tasks:
         cat <<EOM
         Review, then publish, checking the release would build before the tag goes:
           git push origin main
-          task release:check        # wait for it to pass
-          git push origin ${release_version}
+          task release:check && git push origin ${release_version}
+        release:check waits for the result, and needs GH_TOKEN in the environment.
         The check builds main's tip, which differs from ${release_version} only in the version.
         EOM
 
