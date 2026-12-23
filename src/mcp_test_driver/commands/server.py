@@ -59,7 +59,10 @@ class Describe(Command, name="/describe", alias="/d", group="Tools", summary="Sh
     params = (Param("tool", complete=Arg.TOOL),)
 
     def run(self, repl: Repl, a: Args) -> None:
-        show_tool_help(repl.cache.completion, a.text("tool"))
+        name = a.text("tool")
+        if name not in repl.cache.completion.tool_names:
+            raise CommandError(f"Unknown tool: {sanitize(name)}")
+        show_tool_help(repl.cache.completion, name)
 
 
 # ── resources ──────────────────────────────────────────────────────────
