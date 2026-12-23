@@ -12,7 +12,7 @@ from ..render import human_size
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
 from ..messages import JsonObject
-from . import Args, Command, CommandError, ListCommand, Param, positive_number
+from . import Args, Command, CommandError, ListCommand, Param, ViewCommand, positive_number
 from .saving import Payload, SaveCommand
 
 if TYPE_CHECKING:
@@ -90,18 +90,34 @@ class AuthLogin(AuthCommand, parent=Auth, name="login",
         setattr(repl.session.transport, "authorization", tokens.header())
 
 
+_NOT_IN_USE = "OAuth is not in use; /auth login starts it."
+
+
 def _in_use(repl: Repl) -> Any:
     auth = _oauth_client(repl, create=False)
     if auth is None:
-        print(dim("OAuth is not in use; /auth login starts it."))
+        print(dim(_NOT_IN_USE))
     return auth
 
 
-class AuthStatus(AuthCommand, parent=Auth, name="status", summary="who we are logged in as, scopes, expiry"):
-    def auth(self, repl: Repl) -> None:
-        auth = _in_use(repl)
-        for line in auth.status_lines() if auth is not None else []:
-            print(f"  {line}")
+def _print_status(status: JsonObject) -> None:
+    from ..oauth import status_lines
+
+    for line in status_lines(status):
+        print(f"  {line}")
+
+
+class AuthStatus(ViewCommand[JsonObject | None], parent=Auth, name="status",
+                 summary="who we are logged in as, scopes, expiry"):
+    empty = _NOT_IN_USE
+
+    def provide(self, repl: Repl, a: Args) -> JsonObject | None:
+        auth = _oauth_client(repl, create=False)
+        return auth.status() if auth is not None else None
+
+    def render(self, repl: Repl, data: JsonObject | None) -> None:
+        if data is not None:
+            _print_status(data)
 
 
 class AuthRefresh(AuthCommand, parent=Auth, name="refresh", summary="use the refresh token"):
@@ -109,8 +125,7 @@ class AuthRefresh(AuthCommand, parent=Auth, name="refresh", summary="use the ref
         auth = _in_use(repl)
         if auth is not None:
             setattr(repl.session.transport, "authorization", auth.refresh().header())
-            for line in auth.status_lines():
-                print(f"  {line}")
+            _print_status(auth.status())
 
 
 class AuthLogout(AuthCommand, parent=Auth, name="logout", summary="forget tokens (and the cached copy)"):

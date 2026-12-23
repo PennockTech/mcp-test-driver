@@ -11,11 +11,12 @@ import sys
 from typing import TYPE_CHECKING
 
 from ..color import cyan_out, dim, yellow_out
+from ..messages import JsonObject
 from ..render import human_size
 from ..sanitize import sanitize
 from ..tracelog import HISTORY, Comment, Message, Unavailable, parse_size
 from ..transport.base import DEFAULT_TRACE_LIMIT, cut, set_trace_limit, trace_limit
-from . import Args, Command, CommandError, Flag, OnOffCommand, Param, positive_number, whole_number
+from . import Args, Command, CommandError, Flag, OnOffCommand, Param, ViewCommand, positive_number, whole_number
 from .saving import UNTRUSTED, Payload, SaveCommand, server_provenance
 
 if TYPE_CHECKING:
@@ -68,19 +69,27 @@ def _fit(head: str, body: str, tail: str, width: int) -> str:
     return head + body[: max(width - len(head) - len(tail), 0)] + tail
 
 
-def _list_line(m: Message, width: int) -> str:
-    note = f"{sanitize(m.note)} " if m.note else ""
-    head = f"{m.number:>6} {m.direction} {note}"
-    if m.data is None:
-        # The preview is never the whole message, so the marker always shows.
-        body = _ascii(m.preview.decode("utf-8", "ignore"))
-        tail = f"…[dropped, {human_size(m.size)}]"
-        line = _fit(head, body + tail, tail, width)
+def _entry(item: Message | Comment) -> JsonObject:
+    """A history entry as data: a typed line, or a message with its JSON as text.  A dropped
+    message has only the start of its text."""
+    if isinstance(item, Comment):
+        return {"typed": item.text}
+    kept = item.preview if item.data is None else item.data
+    return {"number": item.number, "direction": item.direction, "note": item.note, "size": item.size,
+            "whole": item.data is not None, "text": kept.decode("utf-8", "ignore")}
+
+
+def _list_line(m: JsonObject, width: int) -> str:
+    note = f"{sanitize(m['note'])} " if m["note"] else ""
+    head = f"{m['number']:>6} {m['direction']} {note}"
+    text = m["text"] if width <= 0 else m["text"][:width]  # never fewer columns than characters
+    if m["whole"]:
+        line = _fit(head, _ascii(text), f"…[{human_size(m['size'])}]", width)
     else:
-        raw = m.data if width <= 0 else m.data[:width]  # never fewer columns than octets
-        body = _ascii(raw.decode("utf-8", "ignore"))
-        line = _fit(head, body, f"…[{human_size(m.size)}]", width)
-    return line.replace(m.direction, _arrow(m.direction), 1)
+        # The start is never the whole message, so the marker always shows.
+        tail = f"…[dropped, {human_size(m['size'])}]"
+        line = _fit(head, _ascii(text) + tail, tail, width)
+    return line.replace(m["direction"], _arrow(m["direction"]), 1)
 
 
 class Trace(OnOffCommand, name="/trace", alias="/t", group="Session",
@@ -115,57 +124,58 @@ def show_limit() -> None:
     print(dim(f"Traced messages are cut past {limit} octets." if limit else "Traced messages are shown whole."))
 
 
-class TraceList(Command, parent=Trace, name="list",
+class TraceList(ViewCommand[JsonObject | None], parent=Trace, name="list",
                 summary="number the n newest messages (default all), one line each, with the lines typed "
                         f"before them as # comments; WIDTH defaults to the terminal's, or {NO_TTY_WIDTH}; 0 is uncut"):
     flags = (Flag("-w", "width", value=whole_number, meta="WIDTH", attached=True),)
     params = (Param("n", convert=positive_number, optional=True),)
+    empty = "The trace history is off; turn it on with /trace keep."
 
-    def run(self, repl: Repl, a: Args) -> None:
-        trace_list(a.opt_number("width"), a.opt_number("n"))
+    def provide(self, repl: Repl, a: Args) -> JsonObject | None:
+        if not HISTORY.enabled:
+            return None
+        items = HISTORY.entries(a.opt_number("n"))
+        oldest = next((i.number for i in items if isinstance(i, Message)), 0)
+        # Say what is gone only when the list reaches back to it.
+        dropped = oldest - 1 if oldest and oldest == HISTORY.first() else 0
+        return {"dropped": dropped, "entries": [_entry(i) for i in items]}
+
+    def render(self, repl: Repl, data: JsonObject | None) -> None:
+        if data is None:
+            return
+        width = self.args.opt_number("width")
+        if width is None:
+            width = _width()
+        if data["dropped"]:
+            print(dim(f"# messages 1–{data['dropped']} dropped from the history"))
+        for e in data["entries"]:
+            if "typed" in e:
+                print(dim(_fit("# ", sanitize(e["typed"]), "…", width)))  # typed by the person, so not escaped
+            else:
+                print(_list_line(e, width))
+        if all("typed" in e for e in data["entries"]):
+            print(dim("No messages recorded yet."))
 
 
-def trace_list(width: int | None, newest: int | None) -> None:
-    if not HISTORY.enabled:
-        print(dim("The trace history is off; turn it on with /trace keep."))
-        return
-    if width is None:
-        width = _width()
-    items = HISTORY.entries(newest)
-    messages = [i for i in items if isinstance(i, Message)]
-    first = HISTORY.first()
-    if messages and messages[0].number == first and first > 1:
-        print(dim(f"# messages 1–{first - 1} dropped from the history"))
-    for item in items:
-        if isinstance(item, Comment):
-            print(dim(_fit("# ", sanitize(item.text), "…", width)))  # typed by the person, so not escaped
-        else:
-            print(_list_line(item, width))
-    if not messages:
-        print(dim("No messages recorded yet."))
-
-
-class TraceShow(Command, parent=Trace, name="show",
+class TraceShow(ViewCommand[JsonObject], parent=Trace, name="show",
                 summary="show message N (default -1, the newest; negative counts back), cut at the trace "
                         "limit; --limit=0 shows it whole"):
     flags = (Flag("--limit", "limit", value=whole_number, meta="<n>"),)
     params = (Param("N", convert=message_number, optional=True, shown="[<N>]"),)
 
-    def run(self, repl: Repl, a: Args) -> None:
-        limit = a.opt_number("limit")
-        trace_show(a.opt_number("N") or -1, trace_limit() if limit is None else limit or None)
+    def provide(self, repl: Repl, a: Args) -> JsonObject:
+        return _entry(_message(a.opt_number("N") or -1))
 
-
-def trace_show(n: int, limit: int | None) -> None:
-    m = _message(n)
-    note = f"  {sanitize(m.note)}" if m.note else ""
-    if m.data is None:
-        text = _ascii(m.preview.decode("utf-8", "ignore"))
-        print(f"{m.number} {_arrow(m.direction)} {text}…{note}")
-        raise CommandError(_dropped(m))
-    # The same text the live trace shows: json.dumps escapes everything unprintable.
-    text = json.dumps(json.loads(m.data))
-    print(f"{m.number} {_arrow(m.direction)} {cut(text, limit)}{note}")
+    def render(self, repl: Repl, data: JsonObject) -> None:
+        limit = self.args.opt_number("limit")
+        note = f"  {sanitize(data['note'])}" if data["note"] else ""
+        head = f"{data['number']} {_arrow(data['direction'])}"
+        if not data["whole"]:
+            print(f"{head} {_ascii(data['text'])}…{note}")
+            raise CommandError(_dropped(data["number"], data["size"]))
+        # The same text the live trace shows: json.dumps escapes everything unprintable.
+        text = json.dumps(json.loads(data["text"]))
+        print(f"{head} {cut(text, trace_limit() if limit is None else limit or None)}{note}")
 
 
 def _message(n: int) -> Message:
@@ -175,8 +185,8 @@ def _message(n: int) -> Message:
         raise CommandError(str(e)) from None
 
 
-def _dropped(m: Message) -> str:
-    return (f"Message {m.number} ({human_size(m.size)}) was dropped: only the newest message of "
+def _dropped(number: int, size: int) -> str:
+    return (f"Message {number} ({human_size(size)}) was dropped: only the newest message of "
             f"{human_size(HISTORY.threshold)} or more is kept whole (see /trace keep).")
 
 
@@ -186,7 +196,7 @@ class TraceSave(SaveCommand, parent=Trace, name="save", summary="write message N
     def fetch(self, repl: Repl, a: Args) -> Payload:
         m = _message(a.number("N"))
         if m.data is None:
-            raise CommandError(_dropped(m))
+            raise CommandError(_dropped(m.number, m.size))
         sent = m.direction == ">>>"
         return Payload(m.data + b"\n", server_provenance(repl, "application/json"),
                        f"message {m.number} ({'sent' if sent else 'received'}, JSON)",

@@ -20,12 +20,18 @@ if TYPE_CHECKING:
     from ..repl import Repl
 
 
-class Info(Command, name="/info", alias="/i", group="Diagnostics",
+class Info(ViewCommand[JsonObject], name="/info", alias="/i", group="Diagnostics",
            summary="Show the connection report: protocol, server, capabilities, findings"):
-    def run(self, repl: Repl, a: Args) -> None:
-        from ..report import print_report
+    def provide(self, repl: Repl, a: Args) -> JsonObject:
+        from ..report import report
 
-        print_report(repl.session, repl.cache, all_findings=True)
+        return report(repl.session, repl.cache)
+
+    def render(self, repl: Repl, data: JsonObject) -> None:
+        from ..report import render_report
+
+        render_report(data)
+        repl.session.findings.take_unshown()  # all shown now: not again before the prompt
 
 
 class Features(ViewCommand[list[JsonObject]], name="/features", group="Diagnostics",

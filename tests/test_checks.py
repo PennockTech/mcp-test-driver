@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from mcp_test_driver import checks, versions
 from mcp_test_driver.diagnostics import DiagnosticLog, Kind, Level
 from mcp_test_driver.protocol import McpSession
-from mcp_test_driver.report import capability_rows, print_report
+from mcp_test_driver.report import capability_rows, print_report, report
 from tests.fakes.memory import MemoryTransport
 
 
@@ -105,11 +106,12 @@ def test_session_checks_batches_and_session_id() -> None:
 
 
 def test_capability_rows() -> None:
-    rows = {r[0]: r for r in capability_rows({"tools": {"listChanged": True}, "custom": {}}, versions.V2025_06_18)}
-    assert rows["tools"][1] == "yes" and "listChanged=True" in rows["tools"][2]
-    assert rows["logging"][1] == "-"
+    rows = {r["name"]: r for r in capability_rows({"tools": {"listChanged": True}, "custom": {}},
+                                                  versions.V2025_06_18)}
+    assert rows["tools"]["declared"] and rows["tools"]["value"] == {"listChanged": True}
+    assert not rows["logging"]["declared"]
     assert "tasks" not in rows  # not in 2025-06-18 and not advertised
-    assert rows["custom"][2].startswith("unknown")
+    assert rows["custom"]["note"] == "unknown" and not rows["custom"]["known"]
 
 
 def test_print_report(capsys: pytest.CaptureFixture[str]) -> None:
@@ -124,6 +126,23 @@ def test_print_report(capsys: pytest.CaptureFixture[str]) -> None:
     assert "srv 1  (Server)" in out
     assert "more line(s)" in out
     assert "counter-offered" in out
+
+
+def test_report_data_is_raw_and_marks_nothing_shown(capsys: pytest.CaptureFixture[str]) -> None:
+    s = McpSession(MemoryTransport())
+    s.state.server_info = {"name": "srv\x1b[31m", "version": "1"}
+    s.state.capabilities = {"evil\x1b[31m": {"a": 1}, "extensions": {"com.example/x": {}}}
+    s.findings.note("a", "seen once")
+    data = report(s)
+    json.dumps(data)
+    assert capsys.readouterr().out == ""
+    assert data["server"]["info"]["name"] == "srv\x1b[31m"  # sanitized when printed, not before
+    assert [f["code"] for f in data["findings"]] == ["a"] and data["lists"] is None
+    print_report(s)
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "seen once" in out and "unknown  a=1" in out and "com.example/x" in out
+    print_report(s)  # the start-up report never repeats a finding
+    assert "seen once" not in capsys.readouterr().out
 
 
 def test_preshown_findings_not_repeated() -> None:

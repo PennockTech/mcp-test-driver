@@ -528,13 +528,18 @@ class OnOffCommand(Command):
 class ViewCommand[T](Command):
     """A command that lists or shows something.  provide() gathers it as JSON-shaped data
     (dicts, lists, strings, numbers) and never prints; render() prints it, sanitizing what a
-    server sent.  When provide() returns something empty, `empty` is printed instead."""
+    server sent.  When provide() returns something empty, `empty` is printed instead.
+
+    A flag that only changes how the data is printed (a width, a limit) is render()'s, which
+    finds the parsed words in `self.args`; provide() gathers the same data whatever it says."""
 
     hook = "provide() and render()"
     empty: ClassVar[str] = ""
+    args: Args
 
     @final
     def run(self, repl: Repl, a: Args) -> None:
+        self.args = a
         data = self.provide(repl, a)
         repl.cache.flush_notes()
         if not data and self.empty:

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import commands
 from .color import bold, dim, green, red, yellow
-from .messages import as_obj
+from .messages import JsonObject, as_obj
 from .sanitize import safe_json, sanitize, sanitize_any
 
 if TYPE_CHECKING:
@@ -82,61 +82,75 @@ def annotation_tags(tool: dict[str, Any]) -> list[str]:
     return tags
 
 
-def show_tool_help(state: CompletionState, name: str) -> None:
+def tool_help(state: CompletionState, name: str) -> JsonObject | None:
+    """What there is to say about a tool, by the name shown at the prompt, or None if there is
+    no such tool: its definition as the server sent it, and its arguments worked out from that."""
     if name not in state.tool_names:
-        print(f"\n  {red('Unknown tool:')} {sanitize(name)}")
-        return
-    tool = state.tool_defs.get(name, {})
-    title = tool.get("title") or (tool.get("annotations") or {}).get("title")
+        return None
+    schema = state.tool_schemas.get(name, {})
+    props, required = as_obj(schema.get("properties")), schema.get("required")
+    arguments: list[JsonObject] = []
+    for key, raw in sorted(props.items()):
+        prop = as_obj(raw)
+        arg = {"name": key, "required": isinstance(required, list) and key in required, "type": prop.get("type", ""),
+               "description": prop.get("description", ""),
+               "values": state.arg_enums.get(f"{name}:{sanitize(key)}", [])}
+        if "default" in prop:
+            arg["default"] = prop["default"]
+        arguments.append(arg)
+    return {"name": name, "server_name": state.real_tool_name(name), "definition": state.tool_defs.get(name, {}),
+            "arguments": arguments}
+
+
+def render_tool_help(data: JsonObject) -> None:
+    name, real, tool = data["name"], data["server_name"], data["definition"]
     head = f"\n  {bold(name)}"
-    real = state.real_tool_name(name)
     if real != name:
         head += dim(f"  (server name {sanitize_any(repr(real))})")
+    title = tool.get("title") or as_obj(tool.get("annotations")).get("title")
     if title:
         head += f"  {sanitize_any(title)}"
     print(head)
-    desc = state.tool_descriptions.get(name, "")
-    if desc:
-        for line in desc.splitlines():
-            print(f"    {line}")
+    for line in sanitize_any(tool.get("description", "")).splitlines():
+        print(f"    {line}")
     tags = annotation_tags(tool)
     if tags:
         print(f"    {yellow('[' + ', '.join(tags) + ']')}")
-    schema = state.tool_schemas.get(name, {})
-    props = schema.get("properties", {}) if isinstance(schema, dict) else {}
-    required = schema.get("required", []) if isinstance(schema, dict) else []
-    if isinstance(props, dict) and props:
+    if data["arguments"]:
         print("  Arguments:")
-        for k, raw in sorted(props.items()):
-            k = sanitize(str(k))
-            v = as_obj(raw)
-            req = " (required)" if k in required else ""
-            typ = sanitize_any(v.get("type", ""))
-            d = sanitize_any(v.get("description", ""))
-            line = f"    {bold(k + '='):<24s} {dim(typ)}{req}"
-            if d:
-                line += f"  {d}"
-            print(line)
-            enum = state.arg_enums.get(f"{name}:{k}")
-            if enum:
-                print(f"      values: {', '.join(enum)}")
-            if "default" in v:
-                print(f"      default: {safe_json(v['default'], indent=None)}")
+    for arg in data["arguments"]:
+        req = " (required)" if arg["required"] else ""
+        line = f"    {bold(sanitize(arg['name']) + '='):<24s} {dim(sanitize_any(arg['type']))}{req}"
+        desc = sanitize_any(arg["description"])
+        print(f"{line}  {desc}" if desc else line)
+        if arg["values"]:
+            print(f"      values: {', '.join(sanitize_any(v) for v in arg['values'])}")
+        if "default" in arg:
+            print(f"      default: {safe_json(arg['default'], indent=None)}")
     output = tool.get("outputSchema")
     if output is not None:
         print(f"  {green('Output schema:')}")
         for line in safe_json(output).splitlines():
             print(f"    {line}")
-    execution = tool.get("execution")
-    if isinstance(execution, dict) and execution.get("taskSupport"):
+    execution = as_obj(tool.get("execution"))
+    if execution.get("taskSupport"):
         print(f"  Task support: {sanitize_any(execution['taskSupport'])}")
     icons = tool.get("icons")
     if isinstance(icons, list) and icons:
         print(dim(f"  Icons: {len(icons)}"))
-    meta = tool.get("_meta")
-    if isinstance(meta, dict) and meta:
+    meta = as_obj(tool.get("_meta"))
+    if meta:
         print(dim(f"  _meta: {safe_json(meta, indent=None)}"))
     print()
+
+
+def show_tool_help(state: CompletionState, name: str) -> None:
+    """A tool's help for /help and F1, where an unknown name is not a failure."""
+    data = tool_help(state, name)
+    if data is None:
+        print(f"\n  {red('Unknown tool:')} {sanitize(name)}")
+    else:
+        render_tool_help(data)
 
 
 def show_context_help_for(state: CompletionState, text: str) -> None:
