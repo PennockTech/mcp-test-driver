@@ -61,7 +61,9 @@ task release:commits-and-tag                    # or VERSION_OVERRIDE=vX.Y.Z tas
 ```
 
 That commits the release version, makes a signed tag (an editor opens for
-its message), and commits the next dev version.  It never pushes.  Review,
+its message), and commits the next dev version.  That last commit says
+`[ci skip]`, so pushing `main` starts no CI run; `task release:check`
+tests the same code.  It never pushes.  Review,
 then push `main` first and check the release would build before pushing
 the tag:
 

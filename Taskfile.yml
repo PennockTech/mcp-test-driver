@@ -347,7 +347,11 @@ tasks:
       - task: next-version:write
         vars:
           VERSION_OVERRIDE: ""
-      - 'git commit -o $version_files -m "chore: bump hard-coded version to $(env VERSION_OVERRIDE="" "$task_exe" next-version:show)"'
+      # The marker skips CI for everything pushed together with this commit,
+      # normally just the release commit; release:check tests the same code.
+      # Never put it in the release commit: the tag points there, so pushing
+      # the tag would not start the release.
+      - 'git commit -o $version_files -m "chore: bump hard-coded version to $(env VERSION_OVERRIDE="" "$task_exe" next-version:show)" -m "[ci skip]"'
       - |
         cat <<EOM
         Review, then publish, checking the release would build before the tag goes:
