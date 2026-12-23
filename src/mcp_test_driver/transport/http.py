@@ -35,6 +35,7 @@ import urllib3.exceptions
 import urllib3.util
 
 from ..color import bold_err, eprint, red
+from ..lineinput import leave_job_signals_to_main
 from ..messages import Payload, expand
 from ..net import HttpClient, NetConfig, ProxyConfigError, describe_error, redact_url
 from ..sanitize import sanitize
@@ -358,6 +359,7 @@ class HttpTransport:
 
     def _read_stream(self, s: Stream) -> None:
         """Reader thread: parse events, queue them; never prints."""
+        leave_job_signals_to_main()
         try:
             for ev in iter_events(_iter_lines(s.resp), s.parser):
                 if s.abandoned:

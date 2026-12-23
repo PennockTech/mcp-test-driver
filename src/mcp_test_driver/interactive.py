@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from .color import bold, cyan, dim, red, yellow
 from .handlers import HandlerError
+from .lineinput import read_line
 from .messages import as_obj
 from .render import render_block
 from .sanitize import safe_json, sanitize, sanitize_any
@@ -35,9 +36,9 @@ class ConsolePrompter:
 
     def ask(self, prompt: str) -> str:
         if self._suspend is None:
-            return input(prompt)
+            return read_line(prompt)
         with self._suspend():
-            return input(prompt)
+            return read_line(prompt)
 
 
 class _Abort(Exception):

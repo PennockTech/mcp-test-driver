@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from typing import IO, TYPE_CHECKING, Any
 
 from ..color import bold_err, dim, eprint, red
+from ..lineinput import leave_job_signals_to_main
 from ..messages import Payload, expand
 from ..sanitize import sanitize
 from .base import (
@@ -47,6 +48,7 @@ def _frame(payload: Payload) -> bytes:
 
 
 def _stderr_reader(pipe: IO[bytes], out: queue.Queue[str]) -> None:
+    leave_job_signals_to_main()
     try:
         for raw_line in pipe:
             out.put(raw_line.decode("utf-8", errors="replace").rstrip("\r\n"))

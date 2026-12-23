@@ -350,11 +350,17 @@ def suspend_completion() -> Generator[None]:
         rl.set_completer(previous)
 
 
+def current_input() -> str:
+    """Return what has been typed at the open prompt."""
+    rl = _get_readline()
+    return rl.get_line_buffer() if rl is not None else ""
+
+
 def schedule_restore_input(text: str) -> None:
     """Pre-fill the readline buffer with text on the next prompt.
 
     Called after the F1/Esc-h help macro to restore the line that was
-    submitted as '/help <text>'.
+    submitted as '/help <text>', and after Ctrl-Z and `fg`.
     """
     rl = _get_readline()
     if rl is None:

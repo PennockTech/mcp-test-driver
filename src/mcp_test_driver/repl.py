@@ -17,6 +17,7 @@ from .completion import (
 )
 from .diagnostics import Level, print_findings
 from .fetch import JsonFetcher
+from .lineinput import read_line
 from .net import NetConfig
 from .parse import parse_args
 from .protocol import McpError, RequestCancelled
@@ -199,7 +200,7 @@ class Repl:
         while True:
             self.before_prompt()
             try:
-                line = input("mcp> ").lstrip()
+                line = read_line("mcp> ").lstrip()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break

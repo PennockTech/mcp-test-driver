@@ -11,6 +11,7 @@ src/mcp_test_driver/
   repl.py        the interactive loop, SessionCache (lists), task following
   commands/      builtin /commands: base.py (Command, grammar, registry), one module per area
   completion.py  readline tab-completion, help keybindings, ReadlineModule Protocol
+  lineinput.py   read_line(): input() that survives Ctrl-Z and fg
   helptext.py    /help, per-command and per-tool help
   protocol.py    McpSession: receive loop, per-revision framing, MRTR, dispatch
   negotiate.py   era and revision selection; fallback to initialize, then HTTP+SSE
@@ -77,6 +78,8 @@ Reader threads exist for stdio stderr and for each open SSE stream.  They
 parse and queue, nothing else; the main thread takes items off the queue
 and is the only one that prints, so output never lands inside the readline
 prompt ([decision 0005](../decisions/0005-main-thread-prints.md)).
+A thread that outlives the call that made it first calls
+`lineinput.leave_job_signals_to_main()`, so that `fg` wakes the prompt.
 
 ## Commands
 
