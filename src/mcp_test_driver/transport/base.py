@@ -8,11 +8,14 @@ import json
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from ..color import cyan, dim, eprint, yellow
 from ..messages import JsonObject, Payload
 from ..tracelog import HISTORY
+
+if TYPE_CHECKING:
+    from ..net import NetConfig
 
 # Size and timeout limits.
 MAX_LINE_BYTES = 16 * 1024 * 1024  # 16 MiB per JSON-RPC message
@@ -113,6 +116,24 @@ class Transport(Protocol):
     trace: bool
     wire: WireProfile
     kind: TransportKind
+    # How OAuth answers a challenge (HTTP only; always None on stdio).
+    auth: AuthProvider | None
+    # Batches received, for diagnostics.
+    batches_received: int
+
+    @property
+    def url(self) -> str | None:
+        """The MCP endpoint, or None on stdio."""
+        ...
+
+    @property
+    def net(self) -> NetConfig | None:
+        """The network settings HTTP requests use, or None on stdio."""
+        ...
+
+    def send_bytes(self, data: bytes) -> None:
+        """Send octets exactly as given, for malformed-input testing."""
+        ...
 
     def send(self, payload: Payload, *, headers: Mapping[str, str] | None = None) -> None: ...
 

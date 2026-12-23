@@ -329,7 +329,7 @@ class HttpTransport:
     def _read_json_body(self, resp: Any) -> None:
         data = resp.read(MAX_RESPONSE_BYTES + 1)
         if len(data) > MAX_RESPONSE_BYTES:
-            raise TransportError(f"Response body exceeds {MAX_RESPONSE_BYTES} bytes")
+            raise TransportError(f"Response body exceeds {MAX_RESPONSE_BYTES} octets")
         if not data.strip():
             return
         try:

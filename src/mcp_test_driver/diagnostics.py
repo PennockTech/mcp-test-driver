@@ -40,6 +40,10 @@ class Finding:
     def label(self) -> str:
         return f"{self.level.name.lower()}/{self.kind}"
 
+    def as_dict(self) -> dict[str, str]:
+        return {"level": self.level.name.lower(), "kind": str(self.kind), "code": self.code,
+                "message": self.message, "spec_ref": self.spec_ref}
+
 
 @dataclass
 class DiagnosticLog:
@@ -107,6 +111,12 @@ class DiagnosticLog:
 
 def print_findings(findings: list[Finding]) -> None:
     for f in findings:
-        colour = red if f.level >= Level.ERROR else yellow if f.level >= Level.WARNING else dim
-        ref = f"  ({f.spec_ref})" if f.spec_ref else ""
-        print(colour(f"  [{f.label()}] {f.message}{ref}"))
+        print(finding_line(f.as_dict()))
+
+
+def finding_line(f: dict[str, str]) -> str:
+    """One finding, as Finding.as_dict() gives it, coloured by its level."""
+    level = Level[f["level"].upper()]
+    colour = red if level >= Level.ERROR else yellow if level >= Level.WARNING else dim
+    ref = f"  ({f['spec_ref']})" if f["spec_ref"] else ""
+    return colour(f"  [{f['level']}/{f['kind']}] {f['message']}{ref}")

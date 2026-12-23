@@ -184,7 +184,7 @@ def check_session(session: McpSession, lists: dict[str, list[dict[str, Any]]]) -
             f"server issued Mcp-Session-Id but {spec.name} has no sessions",
             "basic/transports/streamable-http",
         )
-    batches = getattr(session.transport, "batches_received", 0)
+    batches = session.transport.batches_received
     if batches and not spec.has(Feature.BATCHING):
         log.violation(
             "batch-not-allowed",

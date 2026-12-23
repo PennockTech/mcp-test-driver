@@ -45,7 +45,7 @@ def show_general_help() -> None:
     print()
 
 
-def show_command_help(cmd: commands.Command) -> None:
+def show_command_help(cmd: type[commands.Command]) -> None:
     alias = f" ({', '.join(cmd.aliases)})" if cmd.aliases else ""
     print(f"\n  {bold(cmd.name)}{alias}: {cmd.summary}")
     if cmd.usage != cmd.name:

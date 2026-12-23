@@ -30,6 +30,7 @@ from .sanitize import sanitize
 from .transport import (
     ConnectionClosed,
     HttpStatusError,
+    HttpTransport,
     NoPendingMessages,
     ReceiveTimeout,
     TransportError,
@@ -109,11 +110,10 @@ def _initialize(session: McpSession, opts: ConnectOptions) -> None:
 
 
 def _open_get_stream(session: McpSession) -> None:
-    open_stream = getattr(session.transport, "open_listen_stream", None)
-    if open_stream is None:
+    if not isinstance(session.transport, HttpTransport):
         return
     try:
-        open_stream()
+        session.transport.open_listen_stream()
     except HttpStatusError as e:
         session.state.how_chosen.append(f"GET listening stream: not offered (HTTP {e.status})")
         return

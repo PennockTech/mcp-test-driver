@@ -15,6 +15,10 @@ class MemoryTransport:
     """Records what is sent; answers via a responder function or a queue."""
 
     kind = "stdio"
+    url: str | None = None
+    net = None
+    auth = None
+    batches_received = 0
 
     def __init__(self, responder: Responder | None = None) -> None:
         self.trace = False
@@ -36,6 +40,9 @@ class MemoryTransport:
         self.sent.append(payload)
         if self.responder is not None:
             self.inbox.extend(self.responder(payload))
+
+    def send_bytes(self, data: bytes) -> None:
+        self.sent.append(data)
 
     def receive(self, timeout: float | None = None) -> Any:
         if not self.inbox:

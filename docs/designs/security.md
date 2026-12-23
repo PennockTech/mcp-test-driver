@@ -9,7 +9,7 @@ Assume the server is hostile.  Tests for these defences are in
 | A malicious server tries | Defence | Code |
 |---|---|---|
 | Terminal injection: ANSI/OSC escapes, control characters, bidi overrides in any string, including stderr | `sanitize()` / `safe_json()` on everything displayed | `sanitize.py`, `render.py` |
-| Shadowing a builtin with a tool named `/quit` | Builtins own the `/` prefix; it is stripped from tool names | `commands/__init__.py` |
+| Shadowing a builtin with a tool named `/quit` | Builtins own the `/` prefix; it is stripped from tool names | `commands/base.py` |
 | Memory exhaustion | 16 MiB cap per stdio line, HTTP body and SSE stream; 1 MiB for fetched documents; 100-page cap on lists | `transport/base.py`, `fetch.py`, `protocol.py` |
 | Hanging the client | Read timeout (`--timeout`, 120 s) that holds mid-line; 10 s connect timeout | `transport/stdio.py`, `transport/http.py` |
 | SSRF by redirect | Redirects are never followed; a 3xx is an error | `transport/http.py`, `fetch.py` |

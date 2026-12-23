@@ -422,8 +422,7 @@ def run_card_report(args: argparse.Namespace) -> int:
             "target": target[0],
             "card_url": rep.card_url,
             "card": rep.card,
-            "findings": [{"level": f.level.name.lower(), "kind": str(f.kind), "code": f.code,
-                          "message": f.message, "spec_ref": f.spec_ref} for f in log],
+            "findings": [f.as_dict() for f in log],
             "result": ["pass", "fail", "not-found"][status],
         }
         print(safe_json(json.loads(json.dumps(doc, default=str))))
@@ -468,8 +467,7 @@ def run_batch(session: McpSession, repl: Repl, args: argparse.Namespace) -> int:
                        "instructions": session.state.instructions},
             "probes": [r.as_dict() for r in probes],
             "checks": [r.as_dict() for r in checks],
-            "findings": [{"level": f.level.name.lower(), "kind": str(f.kind), "code": f.code,
-                          "message": f.message, "spec_ref": f.spec_ref} for f in session.findings],
+            "findings": [f.as_dict() for f in session.findings],
             "result": "fail" if failed else "pass",
         }
         # Server-supplied strings are sanitized, as for any other output.
@@ -572,7 +570,7 @@ def attach_oauth(session: McpSession, args: argparse.Namespace) -> None:
     from .oauth import OAuthClient, OAuthOptions
 
     transport = session.transport
-    url = getattr(transport, "url", None)
+    url = transport.url
     if url is None or not hasattr(transport, "auth"):
         raise ValueError("OAuth applies to HTTP servers only")
     secret = None
@@ -641,16 +639,16 @@ def report_auth(session: McpSession, err: AuthRequiredError) -> None:
     from .fetch import JsonFetcher
     from .diagnostics import print_findings
 
-    url = getattr(session.transport, "url", None)
+    url = session.transport.url
     if not url:
         return
     print("The server requires authorization.  Discovery:", file=sys.stderr)
     disc = discover(url, err.www_authenticate or None, session.findings,
-                    JsonFetcher(net=getattr(session.transport, "net", None)),
+                    JsonFetcher(net=session.transport.net),
                     protocol_version=session.state.version)
     for line in describe(disc):
         print(f"  {line}", file=sys.stderr)
     print_findings(session.findings.take_unshown())
-    if getattr(session.transport, "auth", None) is None:
+    if session.transport.auth is None:
         print("Use --oauth to log in, or --bearer-env VAR to supply a token.", file=sys.stderr)
     print("Its public Server Card can be checked without logging in: --server-card.", file=sys.stderr)

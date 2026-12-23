@@ -548,3 +548,17 @@ class TestTraceTruncation:
                 assert trace_limit() == 100
         finally:
             set_trace_limit(DEFAULT_TRACE_LIMIT)
+
+
+def test_transport_attributes_are_typed() -> None:
+    """A getattr() on a transport hides a typo from ty; use the Transport protocol's
+    attributes, or narrow with isinstance for what only one transport has."""
+    import re
+    from pathlib import Path
+
+    import mcp_test_driver
+
+    src = Path(mcp_test_driver.__file__).parent
+    for path in sorted(src.rglob("*.py")):
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            assert not re.search(r"getattr\([^,]*transport\b", line), f"{path.relative_to(src)}:{n}: {line.strip()}"

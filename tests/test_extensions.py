@@ -191,7 +191,7 @@ class TestSkills:
         r = make(self._tree())
         r.handle_line("/skills")
         out = capsys.readouterr().out
-        assert "scripts/check.sh  17 B" in out and "skill://other/x.md" in out
+        assert "scripts/check.sh  17 octets" in out and "skill://other/x.md" in out
         assert {"git-workflow", "acme/git-workflow", "acme/git-workflow/scripts/check.sh"} <= set(
             r.cache.completion.skill_targets)
         r.cache.rebuild_completion()

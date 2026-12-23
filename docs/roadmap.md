@@ -20,6 +20,11 @@ feature.  This file lists what is not done.  It is the only such list.
 
 ## Possible future work
 
+- `/info`, `/describe`, `/trace list|show` and `/auth status` still
+  print as they gather (the report, help and trace-history modules own
+  their data).  They become `ViewCommand`s with the planned result
+  variables, when their data needs a JSON form.
+
 - Compare `--check` verdicts with the official conformance suite's
   *server* leg automatically.  Done by hand so far: verdicts agree where
   scenarios overlap.
