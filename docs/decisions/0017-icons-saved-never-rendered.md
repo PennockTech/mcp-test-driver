@@ -54,5 +54,7 @@ quarantines it, so the user's own tools can treat it with suspicion.
 - No image library and no terminal capability detection.
 - A user who wants to see an icon opens the saved file in a viewer of
   their choosing; SVG is flagged because it can carry script.
-- macOS behaviour is covered by tests that run only on the macOS CI job.
+- macOS behaviour is covered by tests that run only on macOS: for
+  releases and by hand, not on every commit
+  ([../releasing.md](../releasing.md)).
 - `tests/test_icons.py` and `tests/test_provenance.py`.

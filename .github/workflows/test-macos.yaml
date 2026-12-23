@@ -1,0 +1,51 @@
+# This workflow MUST be audited with zizmor.
+# This workflow SHOULD be using pinned action refs.
+
+# macOS has its own readline (libedit), file attributes and quarantine API,
+# so a few tests only mean something there.  Too few to be worth a macOS
+# runner on every commit, when those are often slow to arrive: this runs as
+# part of release.yaml and release-check.yaml, and by hand on any branch.
+
+name: Test (macOS)
+
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: "The tag being released; empty to test the commit the run is for"
+        type: string
+        required: false
+        default: ""
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+
+  test:
+    name: Test
+
+    runs-on: macos-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # As in release-build.yaml: empty means the default, this run's commit.
+          ref: ${{ inputs.release-tag && format('refs/tags/{0}', inputs.release-tag) || '' }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.10.12"
+          # Release workflows call this, so no cache, to avoid trusting a poisoned one.
+          enable-cache: false
+
+      - name: Install the project
+        run: uv sync --locked --all-extras --dev
+
+      - name: Test
+        run: uv run pytest

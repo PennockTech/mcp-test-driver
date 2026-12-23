@@ -24,6 +24,14 @@ on:
         # of a new run.
         description: "The tag to release (e.g., v1.0.0)"
         required: true
+      skip-macos:
+        # For when the macOS tests fail for a reason that should not hold up
+        # the release, or GitHub has no macOS runner to give us.  Such a job
+        # just stays queued, so neither continue-on-error nor timeout-minutes
+        # would help: cancel that run, then start one with this set.
+        description: "Publish without running the macOS tests"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -34,8 +42,11 @@ permissions: {}
 # have workflow_dispatch.  For that, we don't cancel and we don't guard on a
 # release existing.  My assumption is that the draft release will have been created
 # but a transient error blocked the release (PyPI service outage or somesuch).
+#
+# The group is the tag, not the ref, so that a manual run started from main
+# still waits for the tag's own run instead of racing it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -70,16 +81,22 @@ jobs:
     steps:
       - name: Create draft release
         run: |
-          # NOTE: No quotes around PRERELEASE_FLAG so that it expands to either `--prerelease` or an empty string,
-          # rather than an empty argument.
           set -e  # no 'u' (even though PRERELEASE_FLAG should always exist, just usually be empty)
-          if ! gh release create --repo "$GITHUB_REPOSITORY" --draft --verify-tag ${PRERELEASE_FLAG} "${RELEASE_TAG}" --title "${RELEASE_TAG}"
-          then
-            # record some information about the already-existing release in our output
-            gh release view --json id,tagName,createdAt,isDraft,isPrerelease,isImmutable "${RELEASE_TAG}"
-            # if that fails, then it doesn't exist and we failed to create, so abort under `-set -e` is correct
-            # Now, refuse to proceed if the release is no longer draft
-            gh release view --json isDraft "${RELEASE_TAG}" | jq -er .isDraft
+          # A second run for a tag finds the first run's draft.  Look before
+          # creating: `gh release create` does not check for a draft of the
+          # same tag.  List rather than view, so that "there is none" and
+          # "could not ask" differ; the latter aborts here.
+          releases="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,createdAt,isDraft,isPrerelease,isImmutable)"
+          existing="$(jq -c --arg tag "${RELEASE_TAG}" 'map(select(.tagName == $tag))' <<<"$releases")"
+          if [ "$existing" = "[]" ]; then
+            # NOTE: No quotes around PRERELEASE_FLAG so that it expands to either `--prerelease` or an empty string,
+            # rather than an empty argument.
+            gh release create --repo "$GITHUB_REPOSITORY" --draft --verify-tag ${PRERELEASE_FLAG} "${RELEASE_TAG}" --title "${RELEASE_TAG}"
+          elif jq -en --argjson found "$existing" '$found | all(.isDraft)' >/dev/null; then
+            echo "Using the existing draft release: ${existing}"
+          else
+            echo "::error::${RELEASE_TAG} is already released, not a draft: ${existing}"
+            exit 1
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -99,9 +116,35 @@ jobs:
       release-tag: ${{ needs.plan-release.outputs.release-tag }}
 
 
+  test-macos:
+    needs: plan-release
+    name: Test (macOS)
+    if: ${{ !inputs.skip-macos }}
+
+    permissions:
+      contents: read  # to clone repo
+
+    uses: $/.github/workflows/test-macos.yaml
+    with:
+      release-tag: ${{ needs.plan-release.outputs.release-tag }}
+
+
   pypi-publish:
     name: Publish to PyPI for ${{ needs.plan-release.outputs.release-tag }} 🐍
-    needs: [plan-release, draft-release, build]
+    needs: [plan-release, draft-release, build, test-macos]
+
+    # By default a skipped dependency skips this job too.  Any status function
+    # turns that default off for all of them, so name each result we need: only
+    # the macOS tests may be skipped, and only because we were asked to.
+    if: >-
+      ${{
+        !cancelled()
+        && needs.plan-release.result == 'success'
+        && needs.draft-release.result == 'success'
+        && needs.build.result == 'success'
+        && (needs.test-macos.result == 'success'
+            || (inputs.skip-macos && needs.test-macos.result == 'skipped'))
+      }}
 
     permissions:
       id-token: write # for Trusted Publishing

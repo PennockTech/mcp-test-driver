@@ -34,6 +34,9 @@ task conformance        # the official client scenarios; needs node and network
   `tox` but not ruff or ty, so nothing later catches them.
 - CI runs the conformance suite only on pull requests that touch `src/`,
   so changes pushed straight to `main` have not been through it.
+- CI runs on Linux only.  The few tests that need macOS run in
+  `task release:check` and in the release itself, or on any branch by hand
+  with `gh workflow run test-macos.yaml --ref BRANCH`.
 - After a `urllib3` bump, `tests/test_net.py::TestDnsPinning` is the
   canary: pinning uses `connection_from_host` and urllib3's handling of
   `assert_hostname` ([decision 0018](decisions/0018-dns-pinning.md)).
@@ -58,12 +61,30 @@ git push origin vX.Y.Z
 ```
 
 The tag push runs `.github/workflows/release.yaml`: it checks the tag
-against `pyproject.toml`, runs the tests, drafts a GitHub release and
-publishes to PyPI.  Its build half is `release-build.yaml`, which
-`release-check.yaml` also runs, by hand only, publishing nothing and
-skipping only the tag comparison.  Green CI is not enough on its own: the
+against `pyproject.toml`, runs the tests on Linux and macOS, drafts a
+GitHub release and publishes to PyPI.  Its build half is
+`release-build.yaml` and its macOS half `test-macos.yaml`; both are also
+run by `release-check.yaml`, by hand only, publishing nothing and skipping
+only the tag comparison.  Green CI is not enough on its own: the
 runner image and the Python that `setup-python` picks change between
 releases with no commit here.  v0.2.0 failed that way, on a Python newer
 than any `gnureadline` wheel.  `task release:check -- REF` checks another
 branch.  GitHub only offers manual runs for workflows on the default
 branch.
+
+## Releasing without the macOS tests
+
+Publishing waits for the macOS tests, and a failure stops it.  When they
+fail for a reason that should not hold up the release, or GitHub has no
+macOS runner to offer, release the same tag again without them:
+
+```sh
+gh run cancel RUN_ID    # only if the tag's run is still waiting for a runner
+gh workflow run release.yaml --ref vX.Y.Z -f tag=vX.Y.Z -f skip-macos=true
+```
+
+A job with no runner stays queued rather than failing, and a new run for
+the same tag waits for the old one, hence the cancel.  In the Actions tab
+it is "Run workflow" on the release workflow, with the checkbox ticked.
+The new run reuses the draft release.  Nothing skips the Linux build and
+tests.

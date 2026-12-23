@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
 
+  # Linux only: test-macos.yaml covers macOS, for releases and by hand.
   test:
     name: Test
 
@@ -62,31 +63,3 @@ jobs:
 
       - name: Type-check
         run: uv run ty check
-
-  # macOS has its own readline (libedit), file attributes and quarantine
-  # API; this job runs the tests that only mean something there.  Standard
-  # GitHub-hosted runners are free for public repositories.
-  test-macos:
-    name: Test (macOS)
-
-    runs-on: macos-latest
-
-    permissions:
-      contents: read
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.10.12"
-          enable-cache: true  # not a release workflow, caching is fine
-
-      - name: Install the project
-        run: uv sync --locked --all-extras --dev
-
-      - name: Test
-        run: uv run pytest

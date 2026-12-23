@@ -6,8 +6,8 @@
 # image and the Python that setup-python picks drift between releases with
 # no commit here, so passing CI does not show that a release would build.
 #
-# It runs everything release.yaml's build does except comparing a tag with
-# the version, and publishes nothing.
+# It runs release.yaml's macOS tests, and everything its build does except
+# comparing a tag with the version.  It publishes nothing.
 
 name: Release check (dry run)
 
@@ -27,3 +27,12 @@ jobs:
     uses: $/.github/workflows/release-build.yaml
     with:
       release-tag: ""
+
+
+  test-macos:
+    name: Test (macOS)
+
+    permissions:
+      contents: read  # to clone repo
+
+    uses: $/.github/workflows/test-macos.yaml
