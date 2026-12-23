@@ -20,7 +20,8 @@ uv run ty check
 uv run pytest
 ```
 
-Changes to transport, protocol or completion code also run `uv run tox`.
+Changes to transport, protocol or completion code also run
+`uv run tox run-parallel`.
 
 ## Rules that must hold
 

@@ -24,7 +24,8 @@ jobs:
   build:
     name: Build
 
-    runs-on: ubuntu-slim
+    # Not ubuntu-slim, for the same reason as in ci.yaml.
+    runs-on: ubuntu-latest
 
     permissions:
       contents: read  # to clone repo
@@ -91,7 +92,7 @@ jobs:
         run: uv build --no-sources
 
       - name: Test across Python versions
-        run: uv run tox
+        run: uv run tox run-parallel -x env_run_base.parallel_show_output=true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

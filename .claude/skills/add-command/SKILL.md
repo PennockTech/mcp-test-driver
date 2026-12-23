@@ -117,5 +117,5 @@ A mistake in the declaration is a `TypeError` at import that points here.
    feature.
 
 7. Try it (`try-driver` skill), then run the gate: `uv run ruff check`,
-   `uv run ty check`, `uv run pytest`, and `uv run tox` if completion
-   changed.
+   `uv run ty check`, `uv run pytest`, and `uv run tox run-parallel` if
+   completion changed.

@@ -43,9 +43,9 @@ tasks:
       - uv run pytest {{.CLI_ARGS}}
 
   test-all:
-    desc: Run tests across all Python versions with tox
+    desc: Run tests across all Python versions with tox, in parallel
     cmds:
-      - uv run tox {{.CLI_ARGS}}
+      - uv run tox run-parallel {{.CLI_ARGS}}
 
   test-integration:
     desc: Run tests against real MCP servers (needs network, uv and node)

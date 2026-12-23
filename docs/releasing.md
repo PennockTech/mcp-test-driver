@@ -24,7 +24,7 @@ tool bump; a passing `pytest` is not enough:
 uv sync --locked --all-extras --group dev
 uv run ruff check
 uv run ty check
-uv run tox              # every supported Python
+uv run tox run-parallel # every supported Python
 task conformance        # the official client scenarios; needs node and network
 ```
 

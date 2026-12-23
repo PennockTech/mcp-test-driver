@@ -70,7 +70,11 @@ class FakeHttpServer:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(scenario["tls"]["certfile"], scenario["tls"]["keyfile"])
             self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        # shutdown() waits for the next poll, and most tests start a server of
+        # their own, so the default half second adds about a minute to a run.
+        self.thread = threading.Thread(
+            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         self.auth = FakeAuth(scenario["oauth"], self.origin) if "oauth" in scenario else None
 
     @property

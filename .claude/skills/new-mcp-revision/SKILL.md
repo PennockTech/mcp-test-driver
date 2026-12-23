@@ -54,4 +54,4 @@ gained a version string or methods, and a new revision is due.
 8. If the conformance suite froze a requirements list for the revision,
    check the runner version pinned in `scripts/conformance-client.sh`,
    then run `task conformance` (needs Node).
-9. Run the gate, plus `uv run tox`.
+9. Run the gate, plus `uv run tox run-parallel`.

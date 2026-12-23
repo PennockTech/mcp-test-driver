@@ -37,7 +37,7 @@ docstrings are the only reference.
 ```sh
 uv run pytest                      # the gate
 uv run pytest tests/test_oauth.py -k step_up
-uv run tox                         # every supported Python
+uv run tox run-parallel            # every supported Python
 ```
 
 Opt-in suites, not part of the gate; both need network and Node:

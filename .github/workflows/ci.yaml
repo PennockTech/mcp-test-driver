@@ -21,7 +21,8 @@ jobs:
   test:
     name: Test
 
-    runs-on: ubuntu-slim
+    # Not ubuntu-slim: tox runs one environment per CPU, and slim has only one.
+    runs-on: ubuntu-latest
 
     permissions:
       contents: read
@@ -56,7 +57,7 @@ jobs:
       # see useful results before going and fixing nits.
 
       - name: Test across Python versions
-        run: uv run tox
+        run: uv run tox run-parallel -x env_run_base.parallel_show_output=true
 
       - name: Lint
         run: uv run ruff check
