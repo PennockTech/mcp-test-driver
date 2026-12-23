@@ -67,10 +67,12 @@ A mistake in the declaration is a `TypeError` at import that points here.
    `ViewCommand[T]` (`provide()` and `render()`).  `provide()` gathers
    JSON-shaped data and never prints; set `empty` for the line shown
    when there is nothing.
-   Their `run()` is `typing.final`; overriding it is refused at import.  If
+   Their `run()` is `typing.final`; overriding it is refused at import,
+   and so is a named command that leaves an abstract method out.  If
    several commands would share a new behaviour, add a base to
-   `base.py` with a final `run()` and a `hook` naming what subclasses
-   implement, rather than copying code between handlers.
+   `base.py` with a final `run()`, an `@abstractmethod` for each method
+   subclasses implement and a `hook` naming them, rather than copying
+   code between handlers.
 
 4. **Follow the rules:**
    - Never print a usage line or parse words yourself.  Raise

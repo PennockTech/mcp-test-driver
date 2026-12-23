@@ -21,8 +21,9 @@ by the code, not remembered.
   base for others.
 - Creating the class checks the declaration and registers it.  A
   mistake (no summary, a clash, a required parameter after an optional
-  one, a subclass overriding a `typing.final` method, a missing group)
-  is a `TypeError` at import that names the add-command skill.
+  one, a subclass overriding a `typing.final` method, a named class
+  leaving an `abc.abstractmethod` unimplemented, a missing group) is a
+  `TypeError` at import that names the add-command skill.
 - Dispatch, parsing, the usage text, `/help`, Tab completion and usage
   errors come from the declaration.  No command splits its own words or
   writes its own usage line; `tests/test_commands.py` scans the source
@@ -36,7 +37,7 @@ by the code, not remembered.
   usage of the subcommand that was typed.  Both count as a failure, so
   `--exec` exits 1.
 - Shared behaviour lives in an abstract base with a final `run()` and
-  named hooks.  `OnOffCommand`: a bare command shows its setting and
+  named hooks, each an `abc.abstractmethod`.  `OnOffCommand`: a bare command shows its setting and
   never toggles.  `SaveCommand`: `fetch()` returns what to write, and
   the base adds `-f`, writes it (decision 0017) and says what it wrote,
   with sizes in octets.  `ViewCommand` and `ListCommand`, for commands
@@ -51,7 +52,9 @@ by the code, not remembered.
   works, but `/help` and Tab never show it.
 - `__init_subclass__` with `typing.final` is used, not a metaclass: it
   gives the same checks at class creation with ordinary classes, and ty
-  reports a final override before the runtime check does.
+  reports a final override before the runtime check does.  For the same
+  reason `Command` is not an `ABC`, whose metaclass would refuse a
+  missing method only when the command is typed, not at import.
 
 ## Consequences
 

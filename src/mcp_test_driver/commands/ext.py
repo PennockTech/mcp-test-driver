@@ -98,7 +98,7 @@ class Tasks(Command, name="/tasks", group="Tools", summary="Inspect and manage t
     default = "list"
 
 
-class TasksList(ListCommand, parent=Tasks, name="list", summary="(2025-11-25 core tasks)"):
+class TasksList(ViewCommand[list[JsonObject]], parent=Tasks, name="list", summary="(2025-11-25 core tasks)"):
     empty = "No tasks."
 
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:

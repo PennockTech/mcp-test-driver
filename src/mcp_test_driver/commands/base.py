@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import re
 import textwrap
+from abc import abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -330,6 +331,7 @@ class Command:
             return
         if not summary:
             _refuse(cls, "give summary=, the line /help (or the parent's usage) shows for it")
+        _check_abstract(cls)
         if cls.default is not None and "run" in vars(cls):
             _refuse(cls, "a command with a default subcommand has no run() of its own")
         cls.name, cls.parent, cls.summary = name, parent, summary
@@ -395,6 +397,15 @@ def _check_final(cls: type[Command]) -> None:
             if getattr(value, "__final__", False) and attr in vars(cls):
                 hook = getattr(base, "hook", "") or "the method it calls"
                 _refuse(cls, f"{base.__name__}.{attr}() is final; implement {hook} instead")
+
+
+def _check_abstract(cls: type[Command]) -> None:
+    """Python enforces abc.abstractmethod only for an ABC, and only when the class is
+    instantiated, which here is when the command is typed: check it at import instead.
+    `__abstractmethods__` is not set until after __init_subclass__, so look at the methods."""
+    missing = [f"{attr}()" for attr in dir(cls) if getattr(getattr(cls, attr), "__isabstractmethod__", False)]
+    if missing:
+        _refuse(cls, f"{' and '.join(missing)} must be implemented; a base for other commands takes no name=")
 
 
 def _check_params(cls: type[Command]) -> None:
@@ -505,9 +516,11 @@ class OnOffCommand(Command):
             self.set(repl, state)
         self.show(repl, changed=isinstance(state, bool))
 
+    @abstractmethod
     def set(self, repl: Repl, on: bool) -> None:
         raise NotImplementedError
 
+    @abstractmethod
     def show(self, repl: Repl, *, changed: bool) -> None:
         raise NotImplementedError
 
@@ -529,9 +542,11 @@ class ViewCommand[T](Command):
             return
         self.render(repl, data)
 
+    @abstractmethod
     def provide(self, repl: Repl, a: Args) -> T:
         raise NotImplementedError
 
+    @abstractmethod
     def render(self, repl: Repl, data: T) -> None:
         raise NotImplementedError
 
@@ -546,6 +561,7 @@ class ListCommand(ViewCommand[list[JsonObject]]):
             for line in self.lines(item):
                 print(line)
 
+    @abstractmethod
     def lines(self, item: JsonObject) -> list[str]:
         raise NotImplementedError
 

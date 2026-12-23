@@ -15,6 +15,7 @@ the size in octets.  A save that writes only some of a tree fails, so
 from __future__ import annotations
 
 import os
+from abc import abstractmethod
 from collections.abc import Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -119,6 +120,7 @@ class SaveCommand(Command):
         for line in got.warnings:
             print(yellow(f"  {line}"))
 
+    @abstractmethod
     def fetch(self, repl: Repl, a: Args) -> Payload | Tree:
         """What to write; raise CommandError to say why there is nothing."""
         raise NotImplementedError

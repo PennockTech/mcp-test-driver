@@ -29,8 +29,9 @@ from mcp_test_driver.commands import (
     ViewCommand,
     positive_number,
 )
-from mcp_test_driver.commands.base import parse, synopsis
+from mcp_test_driver.commands.base import ListCommand, parse, synopsis
 from mcp_test_driver.commands.saving import FORCE_HELP, SaveCommand
+from mcp_test_driver.commands.web import AuthCommand
 from mcp_test_driver.helptext import show_general_help
 from mcp_test_driver.protocol import McpError
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (fixture)
@@ -80,6 +81,27 @@ class TestDeclaration:
                 def run(self, repl, a):  # noqa: ANN001, ANN202  # ty: ignore[override-of-final-method]
                     pass
 
+    @pytest.mark.parametrize(("base", "body", "missing"), [
+        (OnOffCommand, {}, r"set\(\) and show\(\)"),
+        (OnOffCommand, {"set": lambda self, repl, on: None}, r"show\(\)"),
+        (ViewCommand, {}, r"provide\(\) and render\(\)"),
+        (ListCommand, {}, r"lines\(\) and provide\(\)"),  # it implements render() itself
+        (SaveCommand, {"params": (Param("file"),)}, r"fetch\(\)"),
+        (AuthCommand, {}, r"auth\(\)"),
+    ])
+    def test_abstract_methods_must_be_implemented(self, base: type[Command], body: dict[str, object], missing: str,
+                                                  scratch_registry: None) -> None:
+        with pytest.raises(TypeError, match=rf"X: {missing} must be implemented.*add-command skill"):
+            type("X", (base,), body, name="/x", group="Session", summary="s")
+        assert "/x" not in commands.REGISTRY
+
+    def test_an_unnamed_base_may_leave_methods_abstract(self, scratch_registry: None) -> None:
+        half = type("Half", (OnOffCommand,), {"set": lambda self, repl, on: None})
+        with pytest.raises(TypeError, match=r"X: show\(\) must be implemented"):
+            type("X", (half,), {}, name="/x", group="Session", summary="s")
+        type("X", (half,), {"show": lambda self, repl, *, changed: None}, name="/x", group="Session", summary="s")
+        assert "/x" in commands.REGISTRY
+
     def test_save_declarations_checked(self, scratch_registry: None) -> None:
         parent = type("Top", (Command,), {}, name="/top", group="Session", summary="s")
         with pytest.raises(TypeError, match="last parameter is where to write"):
@@ -96,7 +118,8 @@ class TestDeclaration:
 
                 def run(self, repl, a):  # noqa: ANN001, ANN202  # ty: ignore[override-of-final-method]
                     pass
-        ok = type("X", (SaveCommand,), {"params": (Param("file"),)}, parent=parent, name="dump", summary="write it")
+        ok = type("X", (SaveCommand,), {"params": (Param("file"),), "fetch": lambda self, repl, a: None},
+                  parent=parent, name="dump", summary="write it")
         assert ok.summary == f"write it; {FORCE_HELP}" and "[-f] <file>" in parent.usage
 
     def test_duplicates_refused(self, scratch_registry: None) -> None:

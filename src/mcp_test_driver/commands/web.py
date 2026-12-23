@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from abc import abstractmethod
 from typing import TYPE_CHECKING, Any
 
 from ..color import bold, dim
@@ -70,6 +71,7 @@ class AuthCommand(Command):
         finally:
             repl.flush_findings()
 
+    @abstractmethod
     def auth(self, repl: Repl) -> None:
         raise NotImplementedError
 
