@@ -22,7 +22,9 @@ care about, without a query language built into the driver.
   followed by a letter, `_`, a digit, `-` or `{`) for the latest.  Paths
   follow: `.key`, `[0]`, `[-1]`, `[*]`, `["odd key"]`.  `:raw` (straight
   after a result) is its JSON-RPC response; `:keys` (last) lists what is
-  inside.  Modifiers are never path keys, so a server's keys cannot
+  inside; `:length` is how many items a list has, keys an object has or
+  characters a string has (after `[*]`, of each item); `:text` (last)
+  takes a string and shows or pipes it as its text, not as JSON.  Modifiers are never path keys, so a server's keys cannot
   collide with ours.  `$_` is never bound: in a shell it is the previous
   command's last argument.
 - The value of a result is the JSON inside it: `structuredContent`, else
@@ -43,7 +45,10 @@ care about, without a query language built into the driver.
 - `$ref | cmd` sends the value to `/bin/sh -c cmd` as plain JSON, exact,
   never sanitized.  The command's stderr is always captured and printed
   through `sanitize()`; so is its stdout, except after `|!`, which hands
-  the terminal to a pager.  `/var show`, `/result` and `/result show`
+  the terminal to a pager.  `|!` is written at the first pipe or the
+  last, where the pager is; it is ours, never the shell's, so anywhere
+  else in the pipeline it is refused.  A pager after a plain `|` gets a
+  hint to use `|!`.  After `:text` the string goes in as UTF-8 text.  `/var show`, `/result` and `/result show`
   pipe the same way; a `|` in a tool's arguments, or after a command
   that shows no value, is left alone.  Colour on JSON we print is ours,
   added after `safe_json()`, and only on a terminal.

@@ -10,6 +10,8 @@ Every response the REPL shows becomes a numbered result, the same one
     $x.key  $x[0]  $x[-1]  $x[*]  $x["odd key"]       a path into a value
     $x:raw       the JSON-RPC response a result came from
     $x:keys      what is inside: each key or index, with its type and size
+    $x:length    how many: items in a list, keys in an object, characters in a string
+    $x:text      a string as its text, not as JSON: real line breaks, no quotes
 
 A bare `$` is one not followed by a letter, `_`, a digit, `-` or `{`; what
 follows it is an ordinary path, as `$` is the root in JSONPath (RFC 9535).
@@ -263,9 +265,10 @@ MCP = Tree({
 class Ref:
     base: str  # "latest", "number", "name" or "mcp"
     arg: str | int | None
-    steps: tuple[tuple[str, str | int | None], ...]  # ("key", k) ("index", i) ("star", None) ("raw", None)
+    steps: tuple[tuple[str, str | int | None], ...]  # ("key", k) ("index", i) ("star", None) ("raw", None) ("length", None)
     keys: bool  # ends in :keys
     text: str
+    as_text: bool = False  # ends in :text: a string, shown or piped as its text
 
 
 def is_ref(word: str) -> bool:
@@ -308,8 +311,8 @@ def scan_ref(text: str, start: int) -> tuple[Ref, int]:
     else:
         raise RefError(f"Cannot read {sanitize(text[start:])!r} as a reference.")
     steps: list[tuple[str, str | int | None]] = []
-    keys = False
-    while i < len(text) and not keys:
+    keys = as_text = False
+    while i < len(text) and not (keys or as_text):
         c = text[i]
         if c == ".":
             m = _DOT_KEY.match(text, i + 1)
@@ -321,16 +324,20 @@ def scan_ref(text: str, start: int) -> tuple[Ref, int]:
             step, i = _bracket(text, i)
             steps.append(step)
         elif text.startswith(":raw", i) and not text[i + 4:i + 5].isalnum():
-            if steps:
-                raise RefError(f":raw comes straight after the result it applies to, as $3:raw ({sanitize(text)!r}).")
-            steps.append(("raw", None))
+            steps.append(("raw", None))  # resolve() checks that it follows a whole result
             i += 4
+        elif text.startswith(":length", i) and not text[i + 7:i + 8].isalnum():
+            steps.append(("length", None))
+            i += 7
+        elif text.startswith(":text", i) and not text[i + 5:i + 6].isalnum():
+            as_text = True
+            i += 5
         elif text.startswith(":keys", i) and not text[i + 5:i + 6].isalnum():
             keys = True
             i += 5
         else:
             break
-    return Ref(base, arg, tuple(steps), keys, text[start:i]), i
+    return Ref(base, arg, tuple(steps), keys, text[start:i], as_text), i
 
 
 def _bracket(text: str, i: int) -> tuple[tuple[str, str | int | None], int]:
@@ -397,6 +404,13 @@ def resolve(repl: Repl, ref: Ref | str) -> Node:
             continue
         node, where = _step(repl, node, kind, arg, where)
         fanned = fanned or kind == "star"
+    if ref.as_text:
+        value = plain(node)
+        if not isinstance(value, str):
+            what = "part of the $MCP tree" if isinstance(node, (Tree, ResultsNode)) else type_name(value)
+            raise RefError(f"{sanitize(where)} is {what}, not text; :text takes a string. "
+                           "To print other values as text, pipe them: | jq -r .")
+        return value
     return node
 
 
@@ -420,8 +434,17 @@ def _known(values: Values) -> str:
 def _step(repl: Repl, node: Node, kind: str, arg: str | int | None, where: str) -> tuple[Node, str]:
     if kind == "raw":
         if not isinstance(node, Result):
-            raise RefError(f"{sanitize(where)} is not a result, so it has no :raw.")
+            text = "; for a string's text, use :text" if isinstance(node, str) else ""
+            raise RefError(f"{sanitize(where)} is not a result, so it has no :raw; "
+                           f":raw follows a whole result, as $3:raw or $MCP.LATEST:raw{text}.")
         return node.response, where + ":raw"
+    if kind == "length":
+        value = node.value if isinstance(node, Result) else node
+        if isinstance(value, (list, dict, str)):
+            return len(value), where + ":length"
+        what = "part of the $MCP tree" if isinstance(value, (Tree, ResultsNode)) else type_name(value)
+        raise RefError(f"{sanitize(where)} is {what}; :length counts the items of a list, "
+                       "the keys of an object or the characters of a string.")
     if isinstance(node, Tree):
         if kind != "key" or arg not in node.fields:
             raise RefError(f"{node.name} has no {_shown(kind, arg)}; it has {', '.join(node.fields)}.")
@@ -458,7 +481,7 @@ def _shown(kind: str, arg: str | int | None) -> str:
         return f".{arg}" if _DOT_KEY.fullmatch(str(arg)) else f"[{json.dumps(arg, ensure_ascii=False)}]"
     if kind == "index":
         return f"[{arg}]"
-    return "[*]" if kind == "star" else ":raw"
+    return {"star": "[*]", "raw": ":raw", "length": ":length"}[kind]
 
 
 def _some_keys(node: dict[str, Any]) -> str:
@@ -608,6 +631,9 @@ def _detail(x: JsonValue) -> str:
 def completions(repl: Repl, text: str) -> list[tuple[str, str]]:
     """What Tab offers for a word that starts with `$`, each with a note: (word, note)."""
     head = max(text.rfind("."), text.rfind("["))
+    colon = text.rfind(":")
+    if colon > max(head, text.rfind("]")) and colon > 0:
+        return _modifiers(repl, text[:colon], text[colon + 1:])
     if head <= 0:
         words = [(f"${n}", f"variable, from {sanitize(b.source)}") for n, b in sorted(repl.values.variables.items())]
         words.append(("$MCP", "what the driver knows"))
@@ -635,6 +661,32 @@ def completions(repl: Repl, text: str) -> list[tuple[str, str]]:
         out = [(f"{prefix}[{i}]", f"{_kind(x)}, {_detail(x)}") for i, x in enumerate(v[:50])
                if f"{prefix}[{i}]".startswith(text)]
     return out
+
+
+def _modifiers(repl: Repl, prefix: str, partial: str) -> list[tuple[str, str]]:
+    """The `:` modifiers that apply to what prefix names, for Tab."""
+    try:
+        ref = parse_ref(prefix)
+        if ref.keys or ref.as_text:
+            return []  # those end a reference
+        node = resolve(repl, ref)
+    except RefError:
+        return []
+    offer: list[tuple[str, str]] = []
+    if isinstance(node, Result):
+        offer.append(("raw", "the JSON-RPC response it came in"))
+    if isinstance(node, Tree):
+        offer.append(("keys", "its fields"))
+    elif not isinstance(node, ResultsNode):
+        v = plain(node)
+        if isinstance(v, (dict, list)):
+            offer.append(("keys", "what is inside, with types and sizes"))
+        if isinstance(v, (dict, list, str)):
+            unit = {dict: "key", list: "item", str: "character"}[type(v)]
+            offer.append(("length", f"{len(v)} {unit}" + ("" if len(v) == 1 else "s")))
+        if isinstance(v, str):
+            offer.append(("text", "the string as its text, not JSON"))
+    return [(f"{prefix}:{m}", note) for m, note in offer if m.startswith(partial)]
 
 
 # ── ${...} in tool arguments (decision 0026) ───────────────────────────

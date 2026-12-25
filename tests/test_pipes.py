@@ -11,7 +11,7 @@ import shutil
 
 import pytest
 
-from mcp_test_driver.pipes import as_json, split
+from mcp_test_driver.pipes import Pipe, PipeError, as_json, settle, split
 from tests.conftest import read_log
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (fixture)
 
@@ -75,3 +75,70 @@ class TestAtThePrompt:
         assert calls[-1]["params"]["arguments"] == {"text": "a|b"}
         r.handle_line("/result list | cat")  # a command that cannot pipe sees its words as before
         assert "Unexpected '|'" in capfd.readouterr().out
+
+
+class TestTheLastPipe:
+    """`|!` belongs to whoever ends the pipeline, so it may be written at the last pipe too."""
+
+    @pytest.mark.parametrize("command, shell, raw", [
+        ("jq -r . |! less", "jq -r . | less", True),
+        ("jq -r . | sort |! less -R", "jq -r . | sort | less -R", True),
+        ("jq -r '.a |! .b'", "jq -r '.a |! .b'", False),     # quoted: the shell's, untouched
+        ('grep "x|!y"', 'grep "x|!y"', False),
+        (r"grep x\|!y", r"grep x\|!y", False),                # escaped
+        ("false || less", "false || less", False),          # || is "or"
+        ("cat | ! grep x", "cat | ! grep x", False),        # | ! is the shell's negation
+    ])
+    def test_settled(self, command: str, shell: str, raw: bool) -> None:
+        p = settle(Pipe("$x", command, False))
+        assert (p.command, p.raw) == (shell, raw)
+
+    def test_both_ends_mean_the_same(self) -> None:
+        assert settle(Pipe("$x", "jq . |! less", True)) == Pipe("$x", "jq . | less", True)
+
+    def test_in_the_middle_it_is_refused(self) -> None:
+        with pytest.raises(PipeError, match="first pipe or the last one"):
+            settle(Pipe("$x", "jq . |! sort | less", False))
+
+    def test_at_the_prompt(self, make_repl: ReplFactory, capfd: pytest.CaptureFixture[str]) -> None:
+        r = make_repl()
+        r.handle_line("echo text=hi")
+        capfd.readouterr()
+        r.handle_line(r"$ | cat |! printf 'x\033[2Jy\n'")  # raw: the escape reaches the terminal
+        assert capfd.readouterr().out == "x\033[2Jy\n"
+        r.handle_line("$ | cat |! cat | cat")
+        assert "first pipe or the last one" in capfd.readouterr().out and r.failures == 1
+
+    def test_a_pager_through_a_plain_pipe_gets_a_hint(self, make_repl: ReplFactory,
+                                                      capfd: pytest.CaptureFixture[str],
+                                                      tmp_path) -> None:  # noqa: ANN001
+        pager = tmp_path / "less"
+        pager.write_text("#!/bin/sh\ncat\n")
+        pager.chmod(0o755)
+        r = make_repl()
+        r.handle_line("echo text=hi")
+        capfd.readouterr()
+        r.handle_line(f"$ | cat | {pager}")
+        assert "less gets the terminal only with |!" in capfd.readouterr().out
+        r.handle_line(f"$ | cat |! {pager}")
+        assert "gets the terminal" not in capfd.readouterr().out
+
+
+class TestText:
+    def test_a_string_as_its_text(self, make_repl: ReplFactory, capfd: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"tool_scripts": {"echo": [{"reply": {"content": [], "structuredContent": {
+            "message": "line one\nline two \x1b[31mred"}}}]}})
+        r.handle_line("echo")
+        capfd.readouterr()
+        r.handle_line("$.message:text")
+        assert capfd.readouterr().out == "line one\nline two red\n"  # real lines, still sanitized
+        r.handle_line("$.message:text | cat -v")  # the text itself goes in, as jq -r gives it
+        assert capfd.readouterr().out == "line one\nline two ^[[31mred\n"
+        r.handle_line("$m := $.message:text")
+        r.handle_line("$m:length")
+        assert capfd.readouterr().out.strip() == "26"
+        r.handle_line("$:text")
+        assert "is an object, not text; :text takes a string" in capfd.readouterr().out
+        r.handle_line("$.message:raw")
+        assert "for a string's text, use :text" in capfd.readouterr().out
+        assert r.failures == 2

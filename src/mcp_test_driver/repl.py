@@ -345,15 +345,24 @@ class Repl:
         if pipe is None:
             return False
         left_rest = pipe.left.split(None, 1)[1] if " " in pipe.left else ""
-        if word.startswith("$"):
-            data = pipes.as_json(plain(resolve_ref(self, parse_ref(pipe.left))))
-        elif cmd is not None and cmd.pipe_target(left_rest) is not None:
-            data = cmd.dispatch_pipe(self, left_rest)
-        else:
+        if not word.startswith("$") and (cmd is None or cmd.pipe_target(left_rest) is None):
             return False
+        try:
+            pipe = pipes.settle(pipe)
+        except pipes.PipeError as e:
+            raise commands.CommandError(str(e)) from e
+        if word.startswith("$"):
+            ref = parse_ref(pipe.left)
+            value = plain(resolve_ref(self, ref))
+            data = pipes.as_text(value) if ref.as_text else pipes.as_json(value)
+        else:
+            assert cmd is not None
+            data = cmd.dispatch_pipe(self, left_rest)
         if not pipe.command:
             raise commands.CommandError("Name a command after |, as $ | jq .")
         status = pipes.run(data, pipe)
+        if hint := pipes.pager_hint(pipe):
+            print(dim(sanitize(hint)))
         if status:
             self.failures += 1
             print(red(f"Exited with status {status}: {sanitize(pipe.command)}"))
@@ -371,6 +380,10 @@ class Repl:
             return
         ref = parse_ref(line)
         node = resolve_ref(self, ref)
+        if ref.as_text:
+            text = sanitize(str(node))
+            print(text, end="" if text.endswith("\n") else "\n")
+            return
         if ref.keys:
             from .commands.variables import render_keys
             from .values import keys_of

@@ -43,7 +43,9 @@ mcp> $leftwards.results[0].name
   a result is the JSON-RPC response it came in (`$3:raw`).
 - Paths go inside: `.key`, `[0]`, `[-1]`, `[*]` (every item), and
   `["any key"]`.  `:keys` lists what is inside, each key with its type
-  and size; Tab completes keys and shows the same.
+  and size; Tab completes keys and shows the same.  `:length` counts the
+  items of a list, the keys of an object or the characters of a string:
+  `$leftwards.results:length`.
 - `$name := $ref` keeps something under a name; `/var` lists, shows,
   unsets and saves variables.  Names starting with "mcp" are reserved.
 - `$MCP` is what the driver knows, read-only: `$MCP` alone lists its
@@ -62,7 +64,11 @@ To query with a real tool, pipe a value to it: `$leftwards | jq -r
 '.results[].name'`.  The command gets the value as JSON and runs under
 `/bin/sh`; what it prints is cleaned of escape sequences, as server text
 is.  `|!` instead of `|` gives a pager the terminal (`$ |! less -R`,
-`$ |! jless`); its errors are still cleaned.  `/var show`, `/result` and
+`$ |! jless`); write it at the first pipe or the last one, where the
+pager is (`$ | jq -r '.results[].name' |! less`); its errors are still
+cleaned.  `$x.message:text` shows a string as its text, with real line
+breaks and no quotes, and `$x.message:text | grep foo` sends the text
+rather than JSON.  `/var show`, `/result` and
 `/result show` can be piped too; `/result show $3 2 | file -` sends block
 2's octets.  Ctrl-Z and `fg` stop and resume the pager with the REPL.
 

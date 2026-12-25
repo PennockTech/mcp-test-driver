@@ -37,6 +37,8 @@ class TestSent:
         ("cursor=${$.nextCursor}", {"cursor": "c2"}),                # the $ may be written
         ("item=${d.items[0]}", {"item": {"id": 1, "name": "one"}}),  # by value, not text
         ("ids=${1.items[*].id}", {"ids": [1, 2, 3]}),
+        ("count=${d.items:length}", {"count": 3}),
+        ("name=${d.items[0].name:text}", {"name": "one"}),
         ("whole=${-1}", {"whole": STRUCTURED["tool_scripts"]["data"][0]["reply"]["structuredContent"]}),
         ('text="page ${d.nextCursor} of ${d.items[1].id}"', {"text": "page c2 of 2"}),
         ('text="first: ${d.items[0]}"', {"text": 'first: {"id":1,"name":"one"}'}),
@@ -66,6 +68,7 @@ class TestRefused:
         ("x=${d.items", "expected } after the reference"),
         ("x=${MCP}", "part of the $MCP tree"),
         ("x=${d:keys}", "it is not sent"),
+        ("x=${d.items:text}", "not text; :text takes a string"),
         ("x=${mcpish}", "reserved"),
     ])
     def test_nothing_is_sent(self, repl, log_path: Path, capsys: pytest.CaptureFixture[str],  # noqa: ANN001

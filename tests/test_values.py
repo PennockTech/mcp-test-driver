@@ -115,8 +115,9 @@ class TestReferences:
         assert parse_ref('$x["odd key"][*]:keys').steps == (("key", "odd key"), ("star", None))
         assert parse_ref("$x:raw.result").steps == (("raw", None), ("key", "result"))
         assert parse_ref("$MCP.LATEST").base == "mcp"
+        assert parse_ref("$MCP.LATEST:raw").steps == (("key", "LATEST"), ("raw", None))
 
-    @pytest.mark.parametrize("text", ["$x.", "$x[", "$x[a]", "$x.a:raw", '$x["a', "$mcp", "$Mcpthing", "$x y"])
+    @pytest.mark.parametrize("text", ["$x.", "$x[", "$x[a]", "$x:keys.a", '$x["a', "$mcp", "$Mcpthing", "$x y"])
     def test_shapes_that_do_not(self, text: str) -> None:
         with pytest.raises(RefError):
             parse_ref(text)
@@ -143,7 +144,11 @@ class TestAtThePrompt:
         for line, want in [("$1.text", '"hi"'), ("$-2.text", '"hi"'), ("$.items[1].name", '"two"'),
                            ("$[\"odd key\"]", '"yes"'), ("$.items[-1]", '"id": 3'),
                            ("$.items[*].name", '"one",\n  "two"'), ("$MCP.LATEST.nextCursor", '"c2"'),
-                           ("$MCP.RESULTS[1].text", '"hi"'), ("$2:raw.result.content[0].type", '"text"')]:
+                           ("$MCP.RESULTS[1].text", '"hi"'), ("$MCP.LATEST:raw.jsonrpc", '"2.0"'),
+                           ("$.items:length", "3"), ("$:length", "3"), ("$.items[1].name:length", "3"),
+                           ("$1:length", "1"), ("$.items[*].name:length", "[\n  3,\n  3\n]"),
+                           ("$:raw:length", "3"),
+                           ("$MCP.RESULTS[1]:raw.result.content[0].type", '"text"'), ("$2:raw.result.content[0].type", '"text"')]:
             r.handle_line(line)
             assert want in out(capsys), line
         assert r.failures == 0
@@ -176,8 +181,10 @@ class TestAtThePrompt:
         ("$nope", "No variable $nope"),
         ("$1.missing", "has no key 'missing'"),
         ("$1.text[0]", "not a list"),
-        ("$1.text:raw", ":raw comes straight after"),
-        ("$1.text.x:raw", ":raw comes straight after"),
+        ("$1.text:raw", "$1.text is not a result, so it has no :raw"),
+        ("$1:raw:raw", "is not a result, so it has no :raw"),
+        ("$1.text:length.x", "is a number, so it has no key 'x'"),
+        ("$MCP:length", "is part of the $MCP tree; :length counts"),
         ("$MCP.NOPE", "$MCP has no .NOPE"),
         ("$MCP.RESULTS.x", "Index $MCP.RESULTS by result number"),
         ("$7", "numbered 1 to 1"),
@@ -303,6 +310,26 @@ class TestCompletion:
         assert {w for w, _ in completions(r, "$")} == {"$d", "$MCP", "$-1"}
         assert [w for w, _ in completions(r, "$MCP.L")] == ["$MCP.LATEST"]
         assert completions(r, "$nope.") == []
+
+    def test_modifiers_that_apply(self, make_repl: ReplFactory) -> None:
+        from mcp_test_driver.values import completions
+
+        r = make_repl({"tools": TOOLS, **STRUCTURED})
+        r.handle_line("data")
+        r.handle_line("$d := $")
+
+        def offered(text: str) -> list[str]:
+            return [w for w, _ in completions(r, text)]
+
+        assert offered("$1:") == ["$1:raw", "$1:keys", "$1:length"]
+        assert offered("$d.items:le") == ["$d.items:length"]
+        assert dict(completions(r, "$d.items:le"))["$d.items:length"] == "3 items"
+        assert offered("$d.nextCursor:") == ["$d.nextCursor:length", "$d.nextCursor:text"]
+        assert offered("$d.items[0].id:") == []  # a number has none
+        assert offered("$MCP:") == ["$MCP:keys"]
+        assert offered("$1:raw:") == ["$1:raw:keys", "$1:raw:length"]
+        assert offered("$1:keys:") == [] and offered("$d.nextCursor:text:") == []
+        assert offered('$d["odd:') == []  # inside a quoted key, a colon is part of it
 
 
 def test_a_tool_cannot_be_named_like_a_reference() -> None:
