@@ -18,7 +18,7 @@ from .completion import (
 )
 from .diagnostics import Level, print_findings
 from .fetch import JsonFetcher
-from .helptext import unknown_command
+from .helptext import text_width, unknown_command
 from .lineinput import read_line
 from .net import NetConfig
 from .parse import parse_args
@@ -164,7 +164,7 @@ def show_node(repl: Repl, node: Any) -> None:
 
 
 def usage_text(cmd: type[commands.Command] | None) -> str:
-    lines = cmd.usage.splitlines() if cmd is not None else []
+    lines = cmd.usage_at(text_width() - len("Usage: ")).splitlines() if cmd is not None else []
     return "\n".join(["Usage: " + (lines[0] if lines else "")] + ["       " + line for line in lines[1:]])
 
 

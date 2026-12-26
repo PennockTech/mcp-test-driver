@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from . import commands
+from .commands.base import USAGE_WIDTH
 from .color import bold, cyan_out, dim, green, red, yellow
 from .messages import JsonObject, as_obj
 from .sanitize import safe_json, sanitize, sanitize_any
@@ -26,8 +27,6 @@ if TYPE_CHECKING:
 # A panel is at least this wide, and no more than _PANEL_MAX; so 2 across from 74 columns,
 # 3 from 112, 4 from 150.
 _PANEL_MIN, _PANEL_MAX, _PANEL_GAP, _PANELS_ACROSS = 36, 44, 2, 4
-# Without a terminal, and at most, the width that text is wrapped to.
-_TEXT_WIDTH = 96
 _COL = 22
 
 
@@ -35,8 +34,9 @@ def _terminal_width() -> int | None:
     return shutil.get_terminal_size().columns if sys.stdout.isatty() else None
 
 
-def _text_width() -> int:
-    return max(min(_terminal_width() or _TEXT_WIDTH, _TEXT_WIDTH), 40)
+def text_width() -> int:
+    """The width to wrap text to: the terminal's, up to the one used without a terminal."""
+    return max(min(_terminal_width() or USAGE_WIDTH, USAGE_WIDTH), 40)
 
 
 def show_general_help() -> None:
@@ -131,7 +131,7 @@ def _narrow_overview(width: int) -> list[str]:
 def _row(left: str, text: str, *, width: int | None = None) -> None:
     """`left` in bold, and text beside it, wrapped under itself; server text comes in sanitized."""
     pad = max(_COL - 2 - len(left), 2)
-    wrapped = textwrap.wrap(text, max((width or _text_width()) - _COL, 20)) or [""]
+    wrapped = textwrap.wrap(text, max((width or text_width()) - _COL, 20)) or [""]
     if len(left) > _COL - 4:
         print(f"  {bold(left)}")
         print(" " * _COL + wrapped[0])
@@ -141,8 +141,14 @@ def _row(left: str, text: str, *, width: int | None = None) -> None:
         print(" " * _COL + line)
 
 
+def _heading(name: str, text: str) -> None:
+    first, *more = textwrap.wrap(name + text, text_width(), initial_indent="  ", subsequent_indent="    ")
+    print("\n" + "\n".join([first.replace(name, bold(name), 1), *more]))
+
+
 def show_topic_help(topic: Topic) -> None:
-    print(f"\n  {cyan_out(topic.name)}: {topic.summary}\n")
+    _heading(topic.name, f": {topic.summary}")
+    print()
     for form, meaning in topic.forms:
         _row(form, meaning)
     if topic.name == "results":
@@ -154,7 +160,8 @@ def show_topic_help(topic: Topic) -> None:
     for cmd in cmds:
         _row(" ".join([cmd.name, *cmd.aliases]), cmd.summary)
         if cmd.subcommands:
-            print(" " * _COL + dim(", ".join(cmd.subcommands)))
+            for line in textwrap.wrap(", ".join(cmd.subcommands), max(text_width() - _COL, 20)):
+                print(" " * _COL + dim(line))
     print(dim(f"\n  How to type one: /help {cmds[0].name}\n"))
 
 
@@ -182,9 +189,9 @@ def show_command_help(cmd: type[commands.Command]) -> None:
     """A command's usage, or one subcommand's."""
     alias = f" ({', '.join(cmd.aliases)})" if cmd.aliases else ""
     # A subcommand's usage line has its summary already.
-    print(f"\n  {bold(cmd.path())}{alias}" + (f": {cmd.summary}" if cmd.parent is None else ""))
+    _heading(cmd.path(), alias + (f": {cmd.summary}" if cmd.parent is None else ""))
     if cmd.usage != cmd.name:
-        for line in cmd.usage.splitlines():
+        for line in cmd.usage_at(text_width() - 4).splitlines():
             print(f"    {dim(line)}")
     print(dim(f"  Topic: /help {cmd.group}"))
     print()
@@ -477,4 +484,4 @@ def show_search(state: CompletionState, query: str) -> None:
 
 
 def _brief(text: str) -> str:
-    return textwrap.shorten(text, max(_text_width() - _COL, 20), placeholder=" …")
+    return textwrap.shorten(text, max(text_width() - _COL, 20), placeholder=" …")

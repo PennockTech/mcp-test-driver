@@ -282,9 +282,9 @@ HIDDEN_ALIASES: dict[str, str] = {}
 # Hidden top-level words for a subcommand: "/results" runs "/result list".
 LINE_ALIASES: dict[str, str] = {}
 
-# Usage lines: the form, then what it does from this column, wrapped at _WIDTH.
+# Usage lines: the form, then what it does from this column, wrapped at USAGE_WIDTH or the terminal's.
 _DESC_COL = 25
-_WIDTH = 96
+USAGE_WIDTH = 96
 
 
 class Command:
@@ -365,6 +365,20 @@ class Command:
     def pipe_data(self, repl: Repl, a: Args) -> bytes:
         """What `command | outside-command` sends: a command that shows a value implements it."""
         raise CommandError(f"{self.path()} cannot be piped; pipe a value, as $ref | jq .")
+
+    @classmethod
+    def usage_at(cls, width: int) -> str:
+        """The usage text, wrapped to a width: every form of a command, or one subcommand's."""
+        lines: list[str] = []
+        subs = list(cls.subcommands.values())
+        if cls.has_own_form() or not subs:
+            lines += _form_lines(cls, cls.own_usage if cls.parent is None else cls.summary, width)
+        for s in subs:
+            lines += _form_lines(s, s.summary, width)
+        if cls.parent is None:
+            for note in cls.notes.splitlines():
+                lines += textwrap.wrap(note, width) or [""]
+        return "\n".join(lines)
 
     @classmethod
     def pipes(cls) -> bool:
@@ -530,19 +544,14 @@ def _derive(cls: type[Command]) -> None:
                                     + list(first.choices if first is not None else ())))
     cls.word_args = {s.name: s.params[0].complete for s in subs
                      if s.params and s.params[0].complete is not Arg.NONE}
-    lines: list[str] = []
-    if cls.has_own_form() or not subs:
-        lines += _form_lines(cls, cls.own_usage if cls.parent is None else cls.summary)
-    for s in subs:
-        lines += _form_lines(s, s.summary)
-    if cls.parent is None:
-        lines += cls.notes.splitlines()
-    cls.usage = "\n".join(lines)
+    cls.usage = cls.usage_at(USAGE_WIDTH)
 
 
-def _form_lines(cls: type[Command], desc: str) -> list[str]:
-    notes = cls.notes.splitlines() if cls.parent is not None else []
-    return _usage_line(cls, desc) + [" " * _DESC_COL + line for line in notes]
+def _form_lines(cls: type[Command], desc: str, width: int) -> list[str]:
+    lines = _usage_line(cls, desc, width)
+    for note in cls.notes.splitlines() if cls.parent is not None else []:
+        lines += [" " * _DESC_COL + line for line in textwrap.wrap(note, max(width - _DESC_COL, 20))]
+    return lines
 
 
 def synopsis(cls: type[Command]) -> str:
@@ -554,15 +563,18 @@ def synopsis(cls: type[Command]) -> str:
     return " ".join([path, *(f.synopsis() for f in cls.flags), *(p.synopsis() for p in cls.params)])
 
 
-def _usage_line(cls: type[Command], desc: str) -> list[str]:
+def _usage_line(cls: type[Command], desc: str, width: int) -> list[str]:
     left = synopsis(cls)
     if not desc:
         return [left]
+    rest = max(width - _DESC_COL, 20)
     short = len(left) < _DESC_COL - 1
-    first_width = _WIDTH - (_DESC_COL if short else len(left) + 3)
-    wrapped = textwrap.wrap(desc, width=max(first_width, 30))
+    first_width = rest if short else width - len(left) - 3
+    if first_width < min(30, rest):  # no room beside a long form: start under it
+        return [left] + [" " * _DESC_COL + line for line in textwrap.wrap(desc, rest)]
+    wrapped = textwrap.wrap(desc, width=first_width)
     head = (left.ljust(_DESC_COL) if short else left + "   ") + wrapped[0]
-    more = textwrap.wrap(" ".join(wrapped[1:]), width=_WIDTH - _DESC_COL) if len(wrapped) > 1 else []
+    more = textwrap.wrap(" ".join(wrapped[1:]), rest) if len(wrapped) > 1 else []
     return [head] + [" " * _DESC_COL + line for line in more]
 
 

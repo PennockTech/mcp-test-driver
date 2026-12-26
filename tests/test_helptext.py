@@ -32,6 +32,10 @@ def help_for(capsys: pytest.CaptureFixture[str], text: str, state: CompletionSta
     return capsys.readouterr().out
 
 
+def sanitize_lines(text: str) -> list[str]:
+    return [sanitize(line) for line in text.splitlines()]
+
+
 def found(capsys: pytest.CaptureFixture[str], words: str) -> list[str]:
     """What a search shows, best first."""
     out = help_for(capsys, words)
@@ -151,6 +155,21 @@ class TestNames:
         assert "Unknown command: /resuls" in out and "Did you mean /result" in out and r.failures == 1
         r.handle_line("/zzz")
         assert "Did you mean" not in capsys.readouterr().out
+
+
+class TestWidth:
+    @pytest.mark.parametrize("width", [72, 80, 96, 200])
+    def test_pages_fit_the_terminal(self, capsys: pytest.CaptureFixture[str], width: int) -> None:
+        with patch("sys.stdout.isatty", return_value=True), \
+                patch("shutil.get_terminal_size", return_value=os.terminal_size((width, 24))):
+            for name in (*TOPICS, "topics", *commands.REGISTRY):
+                for line in sanitize_lines(help_for(capsys, name)):
+                    assert len(line) <= width, name
+
+    def test_a_long_form_keeps_its_description_readable(self) -> None:
+        lines = commands.REGISTRY["/result"].usage_at(76).splitlines()
+        at = lines.index("/result save [-f] [$ref] <n|all:dir|all:zip> <path>")
+        assert lines[at + 1].startswith(" " * 25 + "write block n")
 
 
 class TestSearch:
