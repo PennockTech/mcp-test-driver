@@ -18,6 +18,7 @@ from .completion import (
 )
 from .diagnostics import Level, print_findings
 from .fetch import JsonFetcher
+from .helptext import text_width, unknown_command, unknown_tool
 from .lineinput import read_line
 from .net import NetConfig
 from .parse import parse_args
@@ -163,7 +164,7 @@ def show_node(repl: Repl, node: Any) -> None:
 
 
 def usage_text(cmd: type[commands.Command] | None) -> str:
-    lines = cmd.usage.splitlines() if cmd is not None else []
+    lines = cmd.usage_at(text_width() - len("Usage: ")).splitlines() if cmd is not None else []
     return "\n".join(["Usage: " + (lines[0] if lines else "")] + ["       " + line for line in lines[1:]])
 
 
@@ -295,7 +296,7 @@ class Repl:
                 return True
             if word.startswith(commands.BUILTIN_PREFIX):
                 if cmd is None:
-                    raise commands.CommandError(f"Unknown command: {sanitize(word)}\n" + dim('Type "/help" for usage.'))
+                    raise commands.CommandError(unknown_command(word))
                 return cmd.dispatch(self, rest) is not False
             self.invoke_tool(word, rest)
         except commands.UsageError as e:
@@ -442,7 +443,7 @@ class Repl:
     def invoke_tool(self, name: str, rest: str) -> None:
         state = self.cache.completion
         if name not in state.tool_names:
-            raise commands.CommandError(f"Unknown tool '{sanitize(name)}'. " + dim("(type '/list' to see tools)"))
+            raise commands.CommandError(unknown_tool(name))
         try:
             arguments = parse_args(rest)
         except (json.JSONDecodeError, ValueError) as exc:

@@ -29,8 +29,8 @@ from .base import (
     UsageError,
     ViewCommand,
     all_words,
-    by_group,
     display_tool_name,
+    in_group,
     on_off,
     positive_number,
     resolve,
@@ -41,8 +41,7 @@ from .base import (
 __all__ = [
     "ALIASES", "BUILTIN_PREFIX", "FORCE", "GROUPS", "HIDDEN_ALIASES", "LINE_ALIASES", "ON_OFF", "REGISTRY", "Arg", "Args",
     "Command", "CommandError", "Flag", "ListCommand", "OnOffCommand", "Param", "UsageError", "ViewCommand",
-    "all_words", "by_group",
-    "display_tool_name", "on_off", "positive_number", "resolve", "unalias", "whole_number",
+    "all_words", "display_tool_name", "in_group", "on_off", "positive_number", "resolve", "unalias", "whole_number",
 ]
 
 # Register the command modules.  Imported last: they use the names above.

@@ -54,7 +54,8 @@ def _oauth_client(repl: Repl, create: bool) -> Any:
     return auth
 
 
-class Auth(Command, name="/auth", group="Auth", summary="OAuth: discovery, login, status, refresh, logout"):
+class Auth(Command, name="/auth", group="session",
+           also="login logout sign token password credential", summary="OAuth: discovery, login, status, refresh, logout"):
     default = "status"
 
 
@@ -137,7 +138,7 @@ class AuthLogout(AuthCommand, parent=Auth, name="logout", summary="forget tokens
             print(dim("Logged out."))
 
 
-class ServerCard(Command, name="/server-card", group="Diagnostics",
+class ServerCard(Command, name="/server-card", group="server",
                  summary="Fetch and check the Server Card and AI Catalog (SEP-2127), and compare with the live "
                          "server"):
     params = (Param("mcp-url", optional=True),)
@@ -196,7 +197,7 @@ def _identified(data: bytes) -> str:
     return kind + (f" {dims[0]}x{dims[1]}" if dims else "")
 
 
-class Icon(ListCommand, name="/icon", group="Diagnostics",
+class Icon(ListCommand, name="/icon", group="server", also="image picture logo",
            summary="List the server's icons, or save one to a file (icons are never displayed)"):
     own_usage = "list icons from serverInfo, tools, resources, prompts and the last /server-card"
     empty = "No icons declared.  A Server Card's icons are listed after /server-card."

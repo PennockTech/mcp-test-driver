@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 # ── declaring extensions ───────────────────────────────────────────────
 
 
-class Extension(ViewCommand[JsonObject], name="/extension", group="Client",
+class Extension(ViewCommand[JsonObject], name="/extension", group="client",
                 summary="Show extensions both sides declare, or declare one ourselves"):
     own_usage = "show"
 
@@ -77,7 +77,7 @@ def _render_extensions(data: JsonObject) -> None:
 # ── tasks ──────────────────────────────────────────────────────────────
 
 
-class Task(Command, name="/task", group="Tools",
+class Task(Command, name="/task", group="calling",
            summary="Call a tool as a task (2025-11-25 params.task, or the 2026 tasks extension)"):
     params = (Param("tool", complete=Arg.TOOL), Param("arguments", rest=True, optional=True, shown="[key=val ...]"))
 
@@ -94,7 +94,7 @@ class Task(Command, name="/task", group="Tools",
         repl.show_call(session.send_request("tools/call", params))
 
 
-class Tasks(Command, name="/tasks", group="Tools", summary="Inspect and manage tasks"):
+class Tasks(Command, name="/tasks", group="calling", summary="Inspect and manage tasks"):
     default = "list"
 
 
@@ -163,7 +163,8 @@ class TasksCancel(Command, parent=Tasks, name="cancel", summary="(tasks/cancel)"
 # ── MCP Apps (SEP-1865) ────────────────────────────────────────────────
 
 
-class App(ListCommand, name="/app", group="Resources", summary="MCP Apps: list tools with UI resources, or save one to a file"):
+class App(ListCommand, name="/app", group="resources",
+          summary="MCP Apps: list tools with UI resources, or save one to a file"):
     own_usage = "list tools with ui:// resources"
     empty = "No MCP App resources."
 
@@ -224,7 +225,7 @@ def _load_skills(repl: Repl) -> None:
     repl.cache.completion.skill_targets[:] = sorted({sanitize(t) for t in targets})
 
 
-class Skills(ListCommand, name="/skills", group="Resources",
+class Skills(ListCommand, name="/skills", group="resources",
              summary="Skills extension: list, describe, read and save skills (verifying digests)"):
     own_usage = "list (skills/list), with each skill's files"
     empty = "No skills listed."

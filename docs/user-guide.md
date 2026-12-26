@@ -1,8 +1,11 @@
 # User guide
 
-What the [README](../README.md) leaves out.  For the full list of options
-run `mcp-test-driver --help`; for commands, `/help` and `/help <command>`
-at the prompt.  This guide explains behaviour, not syntax.
+What the [README](../README.md) leaves out.  For the full list of
+options run `mcp-test-driver --help`, or `/help cli` at the prompt; for
+commands, `/help` at the prompt: it names the commands in each topic,
+`/help topics` says what the topics cover, `/help <topic|command|tool>`
+says more, and any other words are searched for (`/help save image`).
+This guide explains behaviour, not syntax.
 
 ## Calling things
 
@@ -64,8 +67,8 @@ mcp> $leftwards.results[0].name
 To query with a real tool, pipe a value to it: `$leftwards | jq -r
 '.results[].name'`.  The command gets the value as JSON and runs under
 `/bin/sh`; what it prints is cleaned of escape sequences, as server text
-is.  `|!` instead of `|` gives a pager the terminal (`$ |! less -R`,
-`$ |! jless`); write it at the first pipe or the last one, where the
+is.  A pager needs the terminal, so pipe to it with `|!` (`$ |! less -R`,
+`$ |! jless`); write the `|!` at the first pipe or the last one, where the
 pager is (`$ | jq -r '.results[].name' |! less`); its errors are still
 cleaned.  `$x.message:text` shows a string as its text, with real line
 breaks and no quotes, and `$x.message:text | grep foo` sends the text

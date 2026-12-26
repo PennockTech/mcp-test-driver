@@ -32,7 +32,7 @@ from mcp_test_driver.commands import (
 from mcp_test_driver.commands.base import ListCommand, parse, synopsis
 from mcp_test_driver.commands.saving import FORCE_HELP, SaveCommand
 from mcp_test_driver.commands.web import AuthCommand
-from mcp_test_driver.helptext import show_general_help
+from mcp_test_driver.helptext import overview, show_general_help
 from mcp_test_driver.protocol import McpError
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (fixture)
 
@@ -57,19 +57,19 @@ class TestDeclaration:
     """Mistakes in a declaration fail when the class is created, saying what to do."""
 
     @pytest.mark.parametrize("make", [
-        lambda: type("X", (Command,), {}, name="/x1", group="Session"),  # no summary
+        lambda: type("X", (Command,), {}, name="/x1", group="session"),  # no summary
         lambda: type("X", (Command,), {}, name="/x2", group="Nowhere", summary="s"),
-        lambda: type("X", (Command,), {}, name="x3", group="Session", summary="s"),  # no prefix
+        lambda: type("X", (Command,), {}, name="x3", group="session", summary="s"),  # no prefix
         lambda: type("X", (Command,), {"params": (Param("a", optional=True), Param("b"))},
-                     name="/x4", group="Session", summary="s"),
+                     name="/x4", group="session", summary="s"),
         lambda: type("X", (Command,), {"params": (Param("a", rest=True), Param("b"))},
-                     name="/x5", group="Session", summary="s"),
+                     name="/x5", group="session", summary="s"),
         lambda: type("X", (Command,), {"params": (Param("force"),), "flags": (FORCE,)},
-                     name="/x6", group="Session", summary="s"),
+                     name="/x6", group="session", summary="s"),
         lambda: type("X", (Command,), {}, parent=commands.REGISTRY["/trace"], name="Odd", summary="s"),
         lambda: type("X", (Command,), {}, parent=commands.REGISTRY["/trace"], name="odd", summary="s",
-                     group="Session"),
-        lambda: type("X", (Command,), {}, group="Session"),  # abstract, yet placed
+                     group="session"),
+        lambda: type("X", (Command,), {}, group="session"),  # abstract, yet placed
     ])
     def test_refused_with_the_skill_named(self, make, scratch_registry: None) -> None:  # noqa: ANN001
         with pytest.raises(TypeError, match="add-command skill"):
@@ -77,7 +77,7 @@ class TestDeclaration:
 
     def test_final_run_cannot_be_overridden(self, scratch_registry: None) -> None:
         with pytest.raises(TypeError, match=r"OnOffCommand\.run\(\) is final; implement set\(\) and show\(\)"):
-            class Bad(OnOffCommand, name="/bad", group="Session", summary="s"):
+            class Bad(OnOffCommand, name="/bad", group="session", summary="s"):
                 def run(self, repl, a):  # noqa: ANN001, ANN202  # ty: ignore[override-of-final-method]
                     pass
 
@@ -92,18 +92,18 @@ class TestDeclaration:
     def test_abstract_methods_must_be_implemented(self, base: type[Command], body: dict[str, object], missing: str,
                                                   scratch_registry: None) -> None:
         with pytest.raises(TypeError, match=rf"X: {missing} must be implemented.*add-command skill"):
-            type("X", (base,), body, name="/x", group="Session", summary="s")
+            type("X", (base,), body, name="/x", group="session", summary="s")
         assert "/x" not in commands.REGISTRY
 
     def test_an_unnamed_base_may_leave_methods_abstract(self, scratch_registry: None) -> None:
         half = type("Half", (OnOffCommand,), {"set": lambda self, repl, on: None})
         with pytest.raises(TypeError, match=r"X: show\(\) must be implemented"):
-            type("X", (half,), {}, name="/x", group="Session", summary="s")
-        type("X", (half,), {"show": lambda self, repl, *, changed: None}, name="/x", group="Session", summary="s")
+            type("X", (half,), {}, name="/x", group="session", summary="s")
+        type("X", (half,), {"show": lambda self, repl, *, changed: None}, name="/x", group="session", summary="s")
         assert "/x" in commands.REGISTRY
 
     def test_save_declarations_checked(self, scratch_registry: None) -> None:
-        parent = type("Top", (Command,), {}, name="/top", group="Session", summary="s")
+        parent = type("Top", (Command,), {}, name="/top", group="session", summary="s")
         with pytest.raises(TypeError, match="last parameter is where to write"):
             type("X", (SaveCommand,), {}, parent=parent, name="dump", summary="s")
         with pytest.raises(TypeError, match="last parameter is where to write"):
@@ -124,15 +124,15 @@ class TestDeclaration:
 
     def test_duplicates_refused(self, scratch_registry: None) -> None:
         with pytest.raises(ValueError, match="duplicate command"):
-            type("X", (Command,), {}, name="/help", group="Session", summary="s")
+            type("X", (Command,), {}, name="/help", group="session", summary="s")
         with pytest.raises(ValueError, match="duplicate command"):  # any alias clashing is enough
-            type("X", (Command,), {}, name="/fresh", alias=("/fr", "/?"), group="Session", summary="s")
+            type("X", (Command,), {}, name="/fresh", alias=("/fr", "/?"), group="session", summary="s")
         assert "/fresh" not in commands.REGISTRY and "/fr" not in commands.ALIASES
         with pytest.raises(ValueError, match="duplicate subcommand"):
             type("X", (Command,), {}, parent=commands.REGISTRY["/trace"], name="save", summary="s")
 
     def test_usage_and_tab_words_come_from_the_declaration(self, scratch_registry: None) -> None:
-        class Demo(Command, name="/demo", group="Session", summary="A demo"):
+        class Demo(Command, name="/demo", group="session", summary="A demo"):
             default = "list"
 
         class DemoList(Command, parent=Demo, name="list", summary="list them"):
@@ -197,7 +197,7 @@ class TestGrammar:
     def test_only_must_be_optional(self, scratch_registry: None) -> None:
         with pytest.raises(TypeError, match="has only=, so it must be optional"):
             type("X", (Command,), {"params": (Param("x", only=str.isdigit),), "run": lambda self, r, a: None},
-                 name="/x-only", group="Session", summary="s")
+                 name="/x-only", group="session", summary="s")
 
 
 class TestRegistry:
@@ -219,7 +219,7 @@ class TestRegistry:
     def test_hidden_aliases_resolve_but_are_never_shown(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert commands.HIDDEN_ALIASES  # /resources and /last at least
         show_general_help()
-        shown = capsys.readouterr().out
+        shown = capsys.readouterr().out + "\n".join(overview(80))
         for alias, name in commands.HIDDEN_ALIASES.items():
             assert commands.resolve(alias) is commands.REGISTRY[name]
             assert alias not in commands.all_words()

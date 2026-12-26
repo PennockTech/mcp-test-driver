@@ -13,6 +13,7 @@ from typing import Any, Protocol, cast
 from . import commands, versions
 from .features import APP_MIME, app_uri, resource_names
 from .sanitize import sanitize
+from .topics import ALL, INDEX, TOPICS
 
 
 class ReadlineModule(Protocol):
@@ -204,11 +205,40 @@ def _value_matches(rl: ReadlineModule, text: str) -> list[str]:
         if not ref.startswith("$"):
             ref, added = "$" + ref, 1
     pairs = value_source(ref) if value_source is not None else []
-    notes = {prefix + word[added:]: note for word, note in pairs}
+    return _with_notes(rl, {prefix + word[added:]: note for word, note in pairs})
+
+
+def _with_notes(rl: ReadlineModule, notes: dict[str, str]) -> list[str]:
+    """The words, to be listed each with its note when Tab shows them."""
     hook = getattr(rl, "set_completion_display_matches_hook", None)
     if hook is not None:
         hook(partial(_show_notes, rl, notes) if notes else None)
     return sorted(notes)
+
+
+def help_words() -> dict[str, str]:
+    """What /help takes besides commands and tools, each with a note."""
+    return {**{t.name: t.summary for t in TOPICS.values()}, INDEX: "what each topic covers", ALL: "every command, one per line"}
+
+
+def _help_matches(rl: ReadlineModule, state: CompletionState, before: list[str], text: str, idx: int) -> list[str]:
+    """/help: the topics first; commands and tools once a letter is typed; then a command's subcommands."""
+    if len(before) == 1:
+        if text.startswith("-"):
+            from .cli import options
+
+            return sorted(n for o in options() for n in o.names if n.startswith(text))
+        if text:
+            return sorted(w for w in _pool(commands.Arg.HELP, state) if w.startswith(text))
+        return _with_notes(rl, help_words()) if idx == 0 else sorted(help_words())
+    if before[1] == "topic":
+        return sorted(w for w in help_words() if w.startswith(text))
+    cmd = commands.resolve(before[1]) if len(before) == 2 else None
+    if cmd is None:
+        return []
+    if cmd.arg == commands.Arg.TOOL:
+        return sorted(w for w in state.tool_names if w.startswith(text))
+    return sorted(w for w in cmd.subcommands if w.startswith(text))
 
 
 def _show_notes(rl: ReadlineModule, notes: dict[str, str], substitution: str, matches: list[str],
@@ -238,8 +268,8 @@ def _pool(arg: commands.Arg, state: CompletionState) -> Collection[str]:
             return state.resource_uris
         case commands.Arg.RESOURCE_TARGET:
             return state.resource_targets
-        case commands.Arg.COMMAND:
-            return state.all_first_words
+        case commands.Arg.HELP:
+            return state.all_first_words | set(help_words())
         case commands.Arg.LEVEL:
             return _LOG_LEVELS
         case commands.Arg.METHOD:
@@ -292,7 +322,7 @@ def make_completer(state: CompletionState):  # noqa: ANN201
         if idx == 0:
             hook = getattr(rl, "set_completion_display_matches_hook", None)
             if hook is not None:
-                hook(None)  # only `$` words get the listing with notes
+                hook(None)  # only `$` words and help topics get the listing with notes
         values = text.startswith("$") or _open_reference(text) >= 0
         if values:
             matches = _value_matches(rl, text) if idx == 0 else _last_values
@@ -302,7 +332,9 @@ def make_completer(state: CompletionState):  # noqa: ANN201
             first = before[0]
             cmd = commands.resolve(first)
             if cmd is not None:
-                if len(before) == 1:
+                if cmd.arg == commands.Arg.HELP:
+                    matches = _help_matches(rl, state, before, text, idx)
+                elif len(before) == 1:
                     matches = _arg_matches(cmd, state, text)
                 elif before[1] in cmd.word_args:
                     matches = _word_arg_matches(cmd, state, before[1:], text)

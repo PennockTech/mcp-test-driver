@@ -23,7 +23,7 @@ _DEFAULT_LISTEN_SECS = 30.0
 _FILTER_WORDS = {"tools": "toolsListChanged", "prompts": "promptsListChanged", "resources": "resourcesListChanged"}
 
 
-class Discover(Command, name="/discover", group="Server",
+class Discover(Command, name="/discover", group="server",
                summary="Send server/discover (2026-07-28) and show the result, in any era"):
     def run(self, repl: Repl, a: Args) -> None:
         repl.show(repl.session.send_request("server/discover"))
@@ -47,7 +47,7 @@ def _parse_listen(words: Sequence[str]) -> tuple[float, dict[str, Any]]:
     return secs, flt
 
 
-class Listen(Command, name="/listen", group="Server",
+class Listen(Command, name="/listen", group="server", also="notification wait",
              summary="Listen for unsolicited server messages for a while (Ctrl-C stops)"):
     params = (Param("filter", rest=True, optional=True, choices=tuple(_FILTER_WORDS),
                     shown="[secs] [tools] [prompts] [resources] [uri ...]"),)

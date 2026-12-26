@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from ..repl import Repl
 
 
-class Info(ViewCommand[JsonObject], name="/info", alias="/i", group="Diagnostics",
+class Info(ViewCommand[JsonObject], name="/info", alias="/i", group="server", also="instructions version",
            summary="Show the connection report: protocol, server, capabilities, findings"):
     def provide(self, repl: Repl, a: Args) -> JsonObject:
         from ..report import report
@@ -37,7 +37,7 @@ class Info(ViewCommand[JsonObject], name="/info", alias="/i", group="Diagnostics
         repl.session.findings.take_unshown()  # all shown now: not again before the prompt
 
 
-class Features(ViewCommand[list[JsonObject]], name="/features", group="Diagnostics",
+class Features(ViewCommand[list[JsonObject]], name="/features", group="server",
                summary="What the server offers, one line each, and the commands to explore it"):
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
         from ..features import facilities
@@ -53,7 +53,7 @@ class Features(ViewCommand[list[JsonObject]], name="/features", group="Diagnosti
         print(dim("  Declared by the server or seen in its lists; \"no\" never stops you trying a command."))
 
 
-class Findings(ListCommand, name="/findings", alias="/f", group="Diagnostics",
+class Findings(ListCommand, name="/findings", alias="/f", group="checks", also="problem error warning",
                summary="List conformance findings so far"):
     own_usage = "list them"
     empty = "No findings."
@@ -79,7 +79,8 @@ class FindingsClear(Command, parent=Findings, name="clear", summary="forget them
 RESULT_REF = Param("ref", optional=True, only=is_ref, shown="[$ref]")
 
 
-class Result(ViewCommand[JsonObject | None], name="/result", hidden_alias=("/last",), group="Diagnostics",
+class Result(ViewCommand[JsonObject | None], name="/result", hidden_alias=("/last",), group="results",
+             also="response answer output previous earlier",
              summary="Show the last response (or result $ref) as raw JSON, list results, or show and save its parts"):
     own_usage = "the last response as raw JSON"
     empty = "No response yet."
@@ -119,6 +120,7 @@ def _blocks(repl: Repl, a: Args) -> list[Block]:
 
 
 class ResultList(ListCommand, parent=Result, name="list", hidden_top_alias=("/results",),
+                 also="all so far previous earlier history",
                  summary="every result kept so far: its number, the call it answered, its shape"):
     params = (RESULT_REF,)  # only to say where the old form went
     empty = "No results yet."
@@ -245,7 +247,7 @@ def print_results(results: list[Any]) -> None:
         print(f"  {colour(f'{r.outcome:<11}')} {r.title}{detail}")
 
 
-class Probe(Command, name="/probe", group="Diagnostics",
+class Probe(Command, name="/probe", group="checks",
             summary="Probe which features the server actually supports, whatever it claims"):
     own_usage = "probe methods and transport features"
 
@@ -267,7 +269,7 @@ class ProbeVersions(Command, parent=Probe, name="versions",
         repl.cache.fetch_advertised(repl.session)
 
 
-class Matrix(Command, name="/matrix", group="Diagnostics",
+class Matrix(Command, name="/matrix", group="checks",
              summary="Claimed vs observed support for probed features (runs /probe if needed)"):
     def run(self, repl: Repl, a: Args) -> None:
         from .. import probe
@@ -280,7 +282,7 @@ class Matrix(Command, name="/matrix", group="Diagnostics",
             print(f"  {title:<36} {intro:<12} {claimed:<8} {mark}")
 
 
-class Check(Command, name="/check", group="Diagnostics",
+class Check(Command, name="/check", group="checks", also="test",
             summary="Run the conformance checks (error handling, headers, lists, caching)"):
     def run(self, repl: Repl, a: Args) -> None:
         from .. import probe
