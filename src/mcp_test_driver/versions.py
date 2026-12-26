@@ -79,6 +79,13 @@ STANDARD_ERRORS = {
     -32603: "Internal error",
 }
 
+# The Events extension (io.modelcontextprotocol/events, Beta), which works with 2026-07-28 and later.
+# Its schema is vendored in docs/specs/ext-events/.
+EVENTS_METHODS = frozenset({"events/list", "events/poll", "events/stream", "events/subscribe", "events/unsubscribe"})
+EVENTS_NOTIFICATIONS = frozenset({
+    "notifications/events/active", "notifications/events/error", "notifications/events/event",
+    "notifications/events/heartbeat", "notifications/events/list_changed", "notifications/events/terminated"})
+
 
 @dataclass(frozen=True)
 class SpecVersion:

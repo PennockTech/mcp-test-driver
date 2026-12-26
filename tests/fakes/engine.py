@@ -33,6 +33,11 @@ Scenario keys (all optional):
                       end every open subscription, by its response, by
                       notifications/cancelled, or by closing its stream
                       (add "always": true to ask again on every retry)
+                    {"emit": {"name": type, "count": n, "pad": octets, "same_id": bool}}
+                      events happen: added to the log, and sent on the streams;
+                      or "events": [occurrence, ...] to send them as they are
+                    {"event_note": {"method": "heartbeat" | "error" | "terminated"
+                      | "active", "params": {...}}}  on every events/stream
                     {"task": {"polls": n, "input": {key: request}?, "result": {...}}}
                       (or "error": {...} for a task that fails)
                       answers with a task handle: 2025-11-25 style ({"task": ...})
@@ -46,6 +51,13 @@ Scenario keys (all optional):
     omit_result_type  stateless replies without resultType/serverInfo (to provoke findings)
     skills          entries for skills/list (skills/get finds by uri)
     listen_support  filter keys the server honours (default: all four)
+    events          event types for events/list; events/poll and events/stream
+                    then serve them, from a log whose cursors are "<position>"
+    event_log       {event type: [occurrence without cursor, ...]} already past
+    event_heartbeat_ms  promised on events/stream (default 30000; none are sent)
+    event_errors    {"events/poll" | "events/stream": error} answered instead
+    event_poll      more fields for each poll's result, such as nextPollMs
+                    (as "truncated": true, here or in the "active" message)
     listen_events   notifications sent on a subscriptions/listen stream
 """
 
@@ -83,6 +95,8 @@ class FakeMcp:
         self._next_id = 1000
         self.subscriptions: dict[Any, dict[str, Any]] = {}  # request ID -> its params
         self.tasks: dict[str, dict[str, Any]] = {}
+        self.event_log: dict[str, list[dict[str, Any]]] = {
+            t["name"]: list(scenario.get("event_log", {}).get(t["name"], [])) for t in scenario.get("events", [])}
 
     # ── helpers ────────────────────────────────────────────────────────
 
@@ -263,6 +277,8 @@ class FakeMcp:
                 ev.setdefault("params", {}).setdefault("_meta", {}).update(tag)
                 yield ("send", ev)
             yield ("hold", req_id)
+        elif method.startswith("events/") and "events" in self.s:
+            yield from self._events_method(req_id, method, params)
         elif method.startswith("tasks/") and self._has_tasks():
             yield ("send", self._task_method(req_id, method, params))
         elif method == "skills/list":
@@ -281,6 +297,55 @@ class FakeMcp:
             }))
         else:
             yield ("send", error(req_id, -32601, f"Method not found: {method}"))
+
+    # ── events (the Events extension) ──────────────────────────────────
+
+    def _events_method(self, req_id: Any, method: str, params: dict[str, Any]) -> Handler:
+        name = params.get("name")
+        if method == "events/list":
+            yield ("send", self.reply(req_id, {**self._page(self.s["events"], params, "events"),
+                                               "ttlMs": 1000, "cacheScope": "private"}))
+        elif method in self.s.get("event_errors", {}):
+            yield ("send", {"jsonrpc": "2.0", "id": req_id, "error": self.s["event_errors"][method]})
+        elif name not in self.event_log:
+            yield ("send", error(req_id, -32023, f"Unknown event type: {name}", {"kind": "event"}))
+        elif method == "events/poll":
+            log = self.event_log[name]
+            start = len(log) if params.get("cursor") is None else int(params["cursor"])
+            end = min(len(log), start + params.get("maxEvents", 1000))
+            yield ("send", self.reply(req_id, {
+                "events": log[start:end], "cursor": str(end), "truncated": False, "hasMore": end < len(log),
+                "nextPollMs": 0, **self.s.get("event_poll", {})}))
+        elif method == "events/stream":
+            log = self.event_log[name]
+            start = len(log) if params.get("cursor") is None else int(params["cursor"])
+            self.subscriptions[req_id] = params
+            yield ("send", self._event_message(req_id, "active", {
+                "cursor": str(start), "truncated": self.s.get("event_poll", {}).get("truncated", False),
+                "heartbeatMs": self.s.get("event_heartbeat_ms", 30000)}))
+            for n, occurrence in enumerate(log[start:], start + 1):
+                yield ("send", self._event_message(req_id, "event", {**occurrence, "cursor": str(n)}))
+            yield ("hold", req_id)
+        else:
+            yield ("send", error(req_id, -32601, f"Method not found: {method}"))
+
+    @staticmethod
+    def _event_message(sub: Any, kind: str, params: dict[str, Any]) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "method": f"notifications/events/{kind}",
+                "params": {"_meta": {META + "subscriptionId": sub}, **params}}
+
+    def _emit(self, spec: dict[str, Any]) -> Handler:
+        name = spec["name"]
+        log = self.event_log[name]
+        for i in range(spec.get("count", len(spec.get("events", [0])))):
+            n = 0 if spec.get("same_id") else len(log)
+            occurrence = spec["events"][i] if "events" in spec else {
+                "eventId": f"{name}-{n}", "name": name, "timestamp": "2026-01-01T00:00:00Z",
+                "data": {"n": n, **({"pad": "x" * spec["pad"]} if "pad" in spec else {})}}
+            log.append(occurrence)
+            for sub, p in list(self.subscriptions.items()):
+                if p.get("name") == name:
+                    yield ("publish", (sub, self._event_message(sub, "event", {"cursor": str(len(log)), **occurrence})))
 
     # ── tasks (2025-11-25 core and the 2026 extension) ─────────────────
 
@@ -412,6 +477,13 @@ class FakeMcp:
                         yield ("publish", (sub, {
                             "jsonrpc": "2.0", "method": "notifications/resources/updated",
                             "params": {"_meta": {META + "subscriptionId": sub}, "uri": step["touch"]}}))
+            elif "emit" in step:
+                yield from self._emit(step["emit"])
+            elif "event_note" in step:
+                note = step["event_note"]
+                for sub, p in list(self.subscriptions.items()):
+                    if "name" in p:
+                        yield ("publish", (sub, self._event_message(sub, note["method"], note.get("params", {}))))
             elif "end_subscriptions" in step:
                 for sub in list(self.subscriptions):
                     del self.subscriptions[sub]

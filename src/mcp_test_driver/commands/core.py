@@ -55,6 +55,7 @@ def _reconnect(repl: Repl) -> None:
     before = (old.instructions, copy.deepcopy(old.capabilities))
     reconnect(repl.session)
     state = repl.session.state  # reconnecting starts a new one
+    repl.events.forget()
     repl.cache.fetch_advertised(repl.session)
     repl.refresh_readline()
     print(dim(f"Reconnected. {len(repl.cache.tools)} tools available."))

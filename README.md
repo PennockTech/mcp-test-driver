@@ -94,8 +94,9 @@ adding that to your VCS ignore lists.  Details are in the user guide's
   tools.
 - **Plays the client's side by hand**: you answer elicitation and
   sampling requests yourself, and can advertise roots.
-- **Handles tasks, MCP Apps and skills**, and lets you declare any
-  extension.
+- **Handles tasks, MCP Apps, skills and events**, and lets you declare
+  any extension.  Subscriptions to events have limits, and say when one
+  is reached: this is for looking at events, not for connecting systems.
 - **Gives raw access**: send any request, notification or deliberately
   invalid payload; set sticky `_meta` fields and HTTP headers.
 - **Reaches real deployments**: OAuth login, static tokens, HTTP

@@ -85,7 +85,7 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
     Topic("prompts", "List and fetch the server's prompts; complete arguments.",
           see=("calling", "resources"), lead=("/prompts", "/prompt")),
     Topic("server", "See what the server is and offers; ping it, listen to it.",
-          see=("checks", "client"), lead=("/info", "/features", "/discover", "/server-card", "/icon", "/ping")),
+          see=("checks", "client"), lead=("/info", "/features", "/discover", "/event", "/server-card", "/icon", "/ping")),
     Topic("checks", "Test how the server behaves, and list the problems found.",
           see=("server", "protocol"), aliases=("diagnostics",), lead=("/check", "/probe", "/matrix"),
           also="conformance diagnose problem error warning"),

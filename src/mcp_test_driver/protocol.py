@@ -44,6 +44,8 @@ from .versions import Era, Feature
 
 # Safety limit to prevent infinite pagination loops from a rogue server.
 _MAX_PAGES = 100
+# How often serve_until() looks whether it is done: what it waits for may change on another thread.
+_TICK = 0.1
 # How long pump() goes on handling messages before it gives the prompt back.
 _PUMP_SECS = 2.0
 
@@ -135,7 +137,7 @@ class OpenRequest:
     way.  Every notification names the request in `_meta` (subscriptionId),
     and a response, if one ever comes, means the server has closed it.
     Subclass it to handle the notifications; the session calls every method
-    here on the main thread, so they may print."""
+    here but intake() and hang_up on the main thread, so they may print."""
 
     def __init__(self, method: str, params: JsonObject) -> None:
         self.method = method
@@ -150,6 +152,16 @@ class OpenRequest:
     @property
     def error(self) -> McpError | None:
         return error_from(self.response) if self.response is not None else None
+
+    def intake(self, msg: JsonObject, octets: int) -> bool:
+        """Over HTTP, look at a message of its stream before it is queued, on the thread that
+        reads the stream: so never print here.  True means taken, and it goes no further."""
+        return False
+
+    @property
+    def hang_up(self) -> bool:
+        """Whether intake() has had enough, so that the stream is to be closed."""
+        return False
 
     def on_notification(self, msg: JsonObject) -> bool:
         """Take a notification of this request's; True keeps it from being shown as any other is."""
@@ -188,6 +200,8 @@ class McpSession:
         # IDs the user chose in /raw; ours skip them so none is ever reused.
         self._reserved: set[Any] = set()
         self._abandoned: set[Any] = set()
+        # Those of them that notifications came for afterwards, which is said once for each.
+        self._still_sending: set[int | str] = set()
         self.handler_registry = HandlerRegistry()
         self.handler_registry.register("ping", PingHandler())
         self.notification_listeners: list[NotificationListener] = [print_notification]
@@ -277,7 +291,7 @@ class McpSession:
 
     def _note_method(self, method: str, direction: str = "request") -> None:
         spec = self.spec
-        if spec.defines_method(method):
+        if spec.defines_method(method) or method in versions.EVENTS_METHODS:
             return
         intro = versions.introduced_method(method)
         removed = versions.removed_method(method)
@@ -434,7 +448,7 @@ class McpSession:
         req_id = r.id = req["id"]
         self.open_requests[req_id] = r
         if isinstance(self.transport, HttpTransport):
-            self.transport.open_ended.add(req_id)
+            self.transport.open_ended[req_id] = r
             self.transport.on_open_end = self._stream_ended
         try:
             self.transport.send(req, headers=headers)
@@ -462,11 +476,11 @@ class McpSession:
         deadline = time.monotonic() + secs
         while not done() and (remaining := deadline - time.monotonic()) > 0:
             try:
-                msg = self.receive(timeout=min(remaining, 1.0))
+                msg = self.receive(timeout=min(remaining, _TICK))
             except ReceiveTimeout:
                 continue
             except NoPendingMessages:
-                time.sleep(min(remaining, 0.2))
+                time.sleep(min(remaining, _TICK))
                 continue
             self.handle_incoming(msg)
 
@@ -487,7 +501,7 @@ class McpSession:
         if r.id is not None:
             self.open_requests.pop(r.id, None)
             if isinstance(self.transport, HttpTransport):
-                self.transport.open_ended.discard(r.id)
+                self.transport.open_ended.pop(r.id, None)
 
     def _ended(self, r: OpenRequest, why: str, resp: JsonObject | None = None) -> None:
         self._forget(r)
@@ -521,7 +535,15 @@ class McpSession:
             self._ended(r, "the server cancelled it")
             return True
         r = self._open_request_of(msg)
-        return r is not None and r.on_notification(msg)
+        if r is not None:
+            return r.on_notification(msg)
+        sub_id = as_obj(as_obj(msg.get("params")).get("_meta")).get(META_SUBSCRIPTION_ID)
+        if not isinstance(sub_id, (int, str)) or sub_id not in self._abandoned:
+            return False
+        if sub_id not in self._still_sending:  # some may cross our cancellation on the way
+            self._still_sending.add(sub_id)
+            eprint(dim(f"  (notifications for cancelled request {sanitize(str(sub_id))} are discarded)"))
+        return True
 
     # ── the rest of the receive loop ───────────────────────────────────
 
@@ -630,6 +652,8 @@ class McpSession:
 
     def _observe_notification(self, msg: JsonObject) -> None:
         method = str(msg.get("method"))
+        if method in versions.EVENTS_NOTIFICATIONS:
+            return
         if method.startswith("notifications/") and method not in self.spec.server_notifications:
             intro = versions.introduced_method(method)
             if intro is None:
@@ -710,12 +734,12 @@ class McpSession:
         """Send arbitrary JSON as-is (for negative testing)."""
         self.transport.send(payload)
 
-    def paginated_list(self, method: str, result_key: str) -> list[JsonObject]:
-        """Fetch a paginated list, following nextCursor across pages."""
+    def paginated_list(self, method: str, result_key: str, base: JsonObject | None = None) -> list[JsonObject]:
+        """Fetch a paginated list, following nextCursor across pages; `base` holds params for every page."""
         items: list[JsonObject] = []
         cursor: str | None = None
         for _ in range(_MAX_PAGES):
-            params: JsonObject = {}
+            params: JsonObject = dict(base or {})
             if cursor is not None:
                 params["cursor"] = cursor
             result = self.call(method, params)

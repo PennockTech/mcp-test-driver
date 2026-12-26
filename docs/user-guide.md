@@ -226,6 +226,43 @@ chose.  `/client` shows what is being sent.
 In the stateless era the same handlers answer multi round-trip requests:
 the driver fulfils an `input_required` result and retries the call.
 
+## Events
+
+A server with the Events extension can tell you when something happens.
+`/event` lists the event types it offers, `/event describe <name>` shows
+what one takes and holds, and `/event subscribe <name> key=val` starts
+showing its events: a few before each prompt, or live in `/event watch`.
+They come by push if the server offers it, else by polling, which happens
+only before a prompt and during `/event watch`.
+
+**There are limits, on purpose.**  The server decides how much it sends,
+so the driver protects your terminal and memory:
+
+| Limit | What happens over it |
+|---|---|
+| 10 events shown before a prompt, 20 a second in `/event watch` | the rest are counted, not shown |
+| 1,000 events or 16 MiB waiting to be shown | more are dropped |
+| 1 MiB for one event | it is dropped, and is a finding |
+| 1024 octets of an event's data shown | the rest is cut; by push, `/trace show` has the whole message |
+
+Whenever a limit leaves events out, a line says how many and which limit
+it was, and `/event status` keeps the totals.  So this is a tool for
+seeing what a server's events do.  **It is not one for connecting event
+systems with:** use a client made for that, which may not drop events.
+
+- `--sample=2%` (or `0.02%`) shows only that share of a busy event type.
+  The first event is always shown, so that you see it works.  The rest
+  are chosen by event ID, so the same events are kept each time.  The
+  counts say `kept 3 of 412 received (sampling 2%)`.
+- `--limit=EVENTS` and `--limit-size=SIZE` end the subscription after that
+  much; by default there is no end.
+- Ctrl-C ends `/event watch` and leaves the subscriptions.  But a terminal
+  sends Ctrl-C to a stdio server too, and one that quits on it takes its
+  subscriptions along; `/event watch 30` stops by itself.
+- When a subscription ends, whoever ended it, the driver says why and
+  gives the command that goes on from the last event, if the server gave
+  a cursor.  It is not opened again by itself.
+
 ## Extensions
 
 Extensions are off by default, as the spec asks.  `--extension ID` or

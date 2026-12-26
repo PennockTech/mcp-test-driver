@@ -45,4 +45,4 @@ __all__ = [
 ]
 
 # Register the command modules.  Imported last: they use the names above.
-from . import client, core, diag, ext, protocol_cmds, server, streams, trace_history, variables, web  # noqa: E402, F401  # isort: skip
+from . import client, core, diag, events, ext, protocol_cmds, server, streams, trace_history, variables, web  # noqa: E402, F401  # isort: skip

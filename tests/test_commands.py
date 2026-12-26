@@ -208,7 +208,7 @@ class TestRegistry:
     def test_every_subcommand_is_in_its_parents_usage(self) -> None:
         for top in commands.REGISTRY.values():
             for sub in top.subcommands.values():
-                assert synopsis(sub) in top.usage, sub.path()
+                assert synopsis(sub) in " ".join(top.usage.split()), sub.path()
 
     def test_every_save_is_a_save_command(self) -> None:
         for c in all_commands():
@@ -236,9 +236,10 @@ class TestRegistry:
         assert {"/list", "/prompts", "/templates", "/features", "/findings", "/icon", "/info", "/describe",
                 "/trace list", "/trace show", "/auth status"} <= {c.path() for c in views}
         for c in views:
+            words = {"/describe": "echo", "/event describe": "x"}.get(c.path(), "")
             try:
-                data = c().provide(r, parse(c.params, c.flags, "echo" if c.path() == "/describe" else ""))
-            except McpError:  # the fake does not serve tasks/list or skills/list
+                data = c().provide(r, parse(c.params, c.flags, words))
+            except McpError:  # the fake does not serve tasks/list, skills/list or events/list
                 continue
             json.dumps(data)
             assert capsys.readouterr().out == "", c.path()

@@ -14,6 +14,7 @@ from typing import Any, Protocol, cast
 
 from . import commands, versions
 from .features import APP_MIME, app_uri, resource_names
+from .messages import as_obj
 from .sanitize import sanitize
 from .topics import ALL, INDEX, TOPICS
 
@@ -57,6 +58,30 @@ class ReadlineModule(Protocol):
     def remove_history_item(self, pos: int, /) -> None: ...
 
 
+@dataclass(frozen=True)
+class ArgWords:
+    """What completes `key=val` arguments: the `key=` words, and the choices some keys have."""
+
+    keys: list[str]
+    enums: dict[str, list[str]]
+
+    @classmethod
+    def from_schema(cls, schema: Any) -> ArgWords:
+        props = as_obj(as_obj(schema).get("properties"))
+        return cls([sanitize(str(k)) + "=" for k in props],
+                   {sanitize(str(k)): e for k, v in props.items() if (e := _enum_values(as_obj(v)))})
+
+    def matches(self, text: str) -> list[str]:
+        key, sep, partial = text.partition("=")
+        if not sep:
+            return sorted(k for k in self.keys if k.startswith(text))
+        if partial.startswith("~/"):
+            return _home_matches(key, partial)
+        if partial == "~" and home is not None:
+            return [f"{key}=~/"]
+        return sorted(f"{key}={v}" for v in self.enums.get(key, []) if v.startswith(partial))
+
+
 @dataclass
 class CompletionState:
     """Completion and help data derived from the server's tools, prompts and resources.
@@ -85,6 +110,8 @@ class CompletionState:
     app_targets: list[str] = field(default_factory=list)
     # What /skills save takes: skill names and paths, and path/file for each file, from /skills.
     skill_targets: list[str] = field(default_factory=list)
+    # What /event subscribe takes: each event type's name and arguments, from /event.
+    events: dict[str, ArgWords] = field(default_factory=dict)
 
     @classmethod
     def from_tools(
@@ -158,6 +185,11 @@ class CompletionState:
         ]
         state.all_first_words = commands.all_words() | state.tool_names
         return state
+
+    def set_events(self, types: list[dict[str, Any]]) -> None:
+        self.events = {
+            sanitize(name): ArgWords.from_schema(t.get("inputSchema"))
+            for t in types if isinstance(name := t.get("name"), str) and name and not any(c.isspace() for c in name)}
 
     def real_tool_name(self, display: str) -> str:
         return self.tool_real_names.get(display, display)
@@ -317,6 +349,8 @@ def _pool(arg: commands.Arg, state: CompletionState) -> Collection[str]:
             return _ALL_CLIENT_METHODS
         case commands.Arg.APP:
             return state.app_targets
+        case commands.Arg.EVENT:
+            return state.events
         case commands.Arg.SKILL:
             return state.skill_targets
         case _:
@@ -337,6 +371,8 @@ def _arg_matches(cmd: type[commands.Command], state: CompletionState, text: str)
 def _word_arg_matches(cmd: type[commands.Command], state: CompletionState, args: list[str], text: str) -> list[str]:
     """Complete the argument after a subcommand word, skipping its -flags."""
     then = cmd.word_args.get(args[0])
+    if then is commands.Arg.EVENT and (event := next((state.events[a] for a in args[1:] if a in state.events), None)):
+        return event.matches(text) if args[0] == "subscribe" else []
     if then is None or any(not a.startswith("-") for a in args[1:]):
         return []
     return sorted(m for m in set(_pool(then, state)) if m.startswith(text))
@@ -398,17 +434,8 @@ def make_completer(state: CompletionState):  # noqa: ANN201
 
 
 def _tool_arg_matches(state: CompletionState, tool: str, text: str) -> list[str]:
-    if "=" in text:
-        key, _, partial = text.partition("=")
-        if partial.startswith("~/"):
-            return _home_matches(key, partial)
-        if partial == "~" and home is not None:
-            return [f"{key}=~/"]
-        enum = state.arg_enums.get(f"{tool}:{key}")
-        if not enum:
-            return []
-        return sorted(f"{key}={v}" for v in enum if v.startswith(partial))
-    return sorted(k for k in state.tool_args.get(tool, []) if k.startswith(text))
+    key = text.partition("=")[0]
+    return ArgWords(state.tool_args.get(tool, []), {key: state.arg_enums.get(f"{tool}:{key}", [])}).matches(text)
 
 
 def show_context_help(state: CompletionState) -> None:

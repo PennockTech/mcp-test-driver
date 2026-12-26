@@ -544,6 +544,7 @@ def run_session(transport: Transport, args: argparse.Namespace, holder: list[Tra
             repl.before_prompt()
             if not keep_going:
                 break
+        repl.events.close()
         sys.exit(1 if repl.failures else 0)
     repl.history = history_file(session.transport, args, settings)
     repl.run()

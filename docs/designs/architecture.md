@@ -15,6 +15,7 @@ src/mcp_test_driver/
   helptext.py    /help: overview, topics, commands, tools, search
   topics.py      the help topics commands are grouped in
   protocol.py    McpSession: receive loop, per-revision framing, MRTR, dispatch
+  events.py      the Events extension, for /event: subscriptions, their limits, sampling
   subscriptions.py  subscriptions/listen requests, for /listen and /resource subscribe
   negotiate.py   era and revision selection; fallback to initialize, then HTTP+SSE
   versions.py    registry of spec revisions: methods, capabilities, features
@@ -87,6 +88,15 @@ Over HTTP each has a stream of its own, which the transport treats
 differently (`HttpTransport.open_ended`): silence is not a timeout, the
 size limit is per event, a dead stream of another request does not wait
 for it, and Ctrl-C or a timeout elsewhere leaves it open.
+
+An `events/stream` request goes further, since a server may send events
+faster than anyone reads: over HTTP the reader thread hands each message
+to the request's `intake()` before it reaches the transport's queue, which
+has no bound.  `events.Subscription` counts it, and queues it if the
+limits and the sampling allow; when a limit ends the subscription the
+reader closes the stream at once.  `EventHub` (`Repl.events`) polls,
+shows and reports on the main thread, before a prompt or in
+`/event watch` ([decision 0029](../decisions/0029-event-limits-are-announced.md)).
 
 One handler serves both eras: handshake-era server requests and the
 `inputRequests` of a 2026-07-28 `InputRequiredResult` (MRTR) go through
