@@ -79,7 +79,8 @@ passes.  It needs `GH_TOKEN` in the environment and `gh` 2.87 or later.
 
 The tag push runs `.github/workflows/release.yaml`: it checks the tag
 against `pyproject.toml`, runs the tests on Linux and macOS, drafts a
-GitHub release and publishes to PyPI.  Its build half is
+GitHub release, signs attestations and publishes to PyPI.  Only tags of
+the form `vX.Y.Z` or `vX.Y.Z-rcN` start it.  Its build half is
 `release-build.yaml` and its macOS half `test-macos.yaml`; both are also
 run by `release-check.yaml`, by hand only, publishing nothing and skipping
 only the tag comparison.  Green CI is not enough on its own: the
@@ -88,6 +89,20 @@ releases with no commit here.  v0.2.0 failed that way, on a Python newer
 than any `gnureadline` wheel.  `task release:check -- REF` checks another
 branch.  GitHub only offers manual runs for workflows on the default
 branch.
+
+## Checking the attestations
+
+Each file on PyPI should carry a [PEP 740](https://peps.python.org/pep-0740/)
+attestation that this repository's release workflow published it.  The dry
+run cannot test the signing, so look after a release:
+
+```sh
+curl -fsS -H 'Accept: application/vnd.pypi.simple.v1+json' \
+  https://pypi.org/simple/mcp-test-driver/ | jq -r '.files[] | [.filename, .provenance] | @tsv'
+```
+
+Both files of the new version should have a URL.  Releases up to v0.3.1
+have none.
 
 ## Releasing without the macOS tests
 
