@@ -10,7 +10,8 @@ import os
 import re
 import sys
 import textwrap
-from functools import partial
+from dataclasses import dataclass
+from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -220,6 +221,51 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("target", nargs=argparse.REMAINDER,
                    help="server command and its arguments, or an http(s) URL")
     return p
+
+
+# What does the same at the prompt, or in a config file, as an option: `/help cli` shows it.
+AT_PROMPT = {
+    "--trace": "/trace on", "--no-trace": "/trace off", "--trace-limit": "/trace limit",
+    "--trace-keep": "/trace keep", "--trace-keep-size": "/trace keep",
+    "--roots": "/roots on", "--elicitation": "/elicitation on", "--sampling": "/sampling on",
+    "--progress": "/progress on", "--extension": "/extension add", "--otel": "/otel on",
+    "--header": "/header", "--check": "/check", "--probe": "/probe", "--probe-versions": "/probe versions",
+    "--server-card": "/server-card", "--oauth": "/auth login", "--oauth-forget": "/auth logout",
+}
+IN_CONFIG = {
+    "--history-file": "[history] enabled", "--no-history": "[history] enabled",
+    "--token-cache": "[oauth] token_cache", "--no-token-cache": "[oauth] token_cache",
+}
+
+
+@dataclass(frozen=True)
+class Option:
+    """A command-line option, for the help inside the REPL."""
+
+    names: tuple[str, ...]  # the long name first
+    metavar: str
+    help: str
+    group: str
+
+    @property
+    def name(self) -> str:
+        return self.names[0]
+
+
+@cache
+def options() -> tuple[Option, ...]:
+    """Every option, as the parser declares it, so what the REPL says cannot drift from --help."""
+    parser = build_parser()
+    out: list[Option] = []
+    for group in parser._action_groups:
+        for a in group._group_actions:
+            if not a.option_strings:
+                continue
+            text = (a.help or "") % {**vars(a), "prog": parser.prog}
+            metavar = a.metavar if isinstance(a.metavar, str) else "|".join(map(str, a.choices or ()))
+            names = tuple(sorted(a.option_strings, key=lambda n: not n.startswith("--")))
+            out.append(Option(names, metavar, text, group.title or ""))
+    return tuple(out)
 
 
 def _normalise_argv(argv: list[str]) -> list[str]:

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mcp_test_driver import commands, helptext
+from mcp_test_driver import cli, commands, helptext
 from mcp_test_driver.completion import CompletionState, make_completer
 from mcp_test_driver.sanitize import sanitize
 from mcp_test_driver.topics import TOPICS, Topic, find_topic
@@ -156,7 +156,9 @@ class TestNames:
 
     def test_words_after_a_tools_name_are_a_search(self, capsys: pytest.CaptureFixture[str]) -> None:
         out = help_for(capsys, "list of results so far", STATE)
-        assert "$MCP.RESULTS" in out and "Tools on this server:" in out and "\x1b" not in out
+        assert "$MCP.RESULTS" in out and "Tools on this server:" not in out  # they match one word of four
+        out = help_for(capsys, "named like anything", STATE)
+        assert "Tools on this server:" in out and "\x1b" not in out
         assert "Echo text" in help_for(capsys, "echo te", STATE)
         assert "Echo text" in help_for(capsys, "echo text=a b c", STATE)
 
@@ -201,6 +203,43 @@ class TestWidth:
         lines = commands.REGISTRY["/result"].usage_at(76).splitlines()
         at = lines.index("/result save [-f] [$ref] <n|all:dir|all:zip> <path>")
         assert lines[at + 1].startswith(" " * 25 + "write block n")
+
+
+class TestCli:
+    """The cli topic: the options, from the argument parser."""
+
+    def test_every_option_is_listed_once(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "cli")
+        assert out == help_for(capsys, "options")
+        given = {n for a in cli.build_parser()._actions for n in a.option_strings if n.startswith("--")}
+        assert given == {n for o in cli.options() for n in o.names if n.startswith("--")}
+        for o in cli.options():
+            assert len(re.findall(rf"^  {re.escape(o.name)}(?: |$)", out, re.MULTILINE)) == 1, o.name
+        assert "%" not in "".join(o.help for o in cli.options()).replace("1%", "")
+
+    def test_what_does_the_same_exists(self) -> None:
+        names = {o.name for o in cli.options()}
+        assert set(cli.AT_PROMPT) | set(cli.IN_CONFIG) <= names
+        for typed in cli.AT_PROMPT.values():
+            name, *rest = typed.split()
+            assert not rest or rest[0] in commands.REGISTRY[name].words, typed
+
+    def test_one_option_in_full(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "--timeout")
+        assert "--timeout SECS" in out and "how long to wait for a reply (default 120)" in out and "--probe" not in out
+        assert "At this prompt: /trace limit" in help_for(capsys, "--trace-limit=5")
+        assert "[oauth] token_cache" in help_for(capsys, "--token-cache")
+        assert "--exec, -c LINE" in help_for(capsys, "-c")
+        assert "handshake  initialize only" in help_for(capsys, "--era")
+        both = help_for(capsys, "--trace-k")
+        assert "--trace-keep " in both and "--trace-keep-size" in both
+        assert "Unknown option:" in help_for(capsys, "--zz")
+
+    def test_search_and_tab_find_options(self, capsys: pytest.CaptureFixture[str]) -> None:
+        for words in ("timeout", "how long to wait"):
+            out = help_for(capsys, words)
+            assert "Options of mcp-test-driver itself:" in out and "  --timeout " in out
+        assert TestRestoreAndTab.tab("/help --trace-k") == ["--trace-keep", "--trace-keep-size"]
 
 
 class TestSearch:

@@ -21,6 +21,7 @@ from .topics import ALL, INDEX, TOPICS, Topic, find_topic
 from .values import MCP
 
 if TYPE_CHECKING:
+    from .cli import Option
     from .completion import CompletionState
 
 
@@ -85,7 +86,10 @@ def overview(width: int) -> list[str]:
         return _narrow_overview(width)
     each = min((width - _PANEL_GAP * (across - 1)) // across, _PANEL_MAX)
     panels = [_panel(f"/help {t.name}", [(s, bold(s)) for s in _flow(t, each - 3)], each) for t in TOPICS.values()]
-    panels.append(_panel("more help", [(sanitize(s), s) for s in _more_help()], each))
+    more = [(sanitize(s), s) for s in _more_help()]
+    alone = len(panels) % across == 0
+    if not alone:
+        panels.append(_panel("more help", more, each))
     out: list[str] = []
     for i in range(0, len(panels), across):
         row = panels[i:i + across]
@@ -98,6 +102,11 @@ def overview(width: int) -> list[str]:
                 if last:
                     break
             out.append(line)
+    if alone:  # a row to itself: use its width, not its height
+        out.append(_panel("more help", [], (each + _PANEL_GAP) * across - _PANEL_GAP)[0][1])
+        for i in range(0, len(more), across):
+            out.append("".join("   " + shown + " " * (each + _PANEL_GAP - 3 - len(plain))
+                               for plain, shown in more[i:i + across]).rstrip())
     return out
 
 
@@ -123,9 +132,9 @@ def _narrow_overview(width: int) -> list[str]:
     for t in TOPICS.values():
         for i, line in enumerate(_flow(t, max(width - label, 20), inline=True)):
             out.append((cyan_out(f"/help {t.name}".ljust(label)) if i == 0 else " " * label) + bold(line))
-    keys = [f"{bold('F1, Esc-h')}: help on this line"] if _has_help_keys() else []
-    return [*out, f"{bold('/help topics')}: what each is  {bold('/help all')}: commands",
-            f"{bold('/help NAME')}: command or tool  {bold('/help WORDS')}: search", *keys]
+    keys = f"  {bold('F1, Esc-h')}: this line" if _has_help_keys() else ""
+    return [*out, f"{bold('/help topics')}: what each is  {bold('/help WORDS')}: search",
+            f"{bold('/help NAME')}: a command{keys}"]
 
 
 def _row(left: str, text: str, *, width: int | None = None) -> None:
@@ -156,14 +165,79 @@ def show_topic_help(topic: Topic) -> None:
             _row(f"$MCP.{name}", meaning)
     if topic.forms:
         print()
+    if topic.name == "cli":
+        _show_options()
     cmds = commands.in_group(topic.name)
     for cmd in cmds:
         _row(" ".join([cmd.name, *cmd.aliases]), cmd.summary)
         if cmd.subcommands:
             for line in textwrap.wrap(", ".join(cmd.subcommands), max(text_width() - _COL, 20)):
                 print(" " * _COL + dim(line))
-    print(dim(f"\n  How to type one: /help {cmds[0].name}"))
+    example = cmds[0].name if cmds else next(o.name for o in _options() if "\n" in o.help)
+    print(dim(f"\n  {'How to type one' if cmds else 'More on one'}: /help {example}"))
     print(dim(f"  See also: {', '.join(f'/help {t}' for t in topic.see)}\n"))
+
+
+def _options() -> tuple[Option, ...]:
+    from .cli import options  # which imports the REPL when it starts one
+
+    return options()
+
+
+def _elsewhere(option: Option) -> str:
+    """The command or setting that does what an option does."""
+    from .cli import AT_PROMPT, IN_CONFIG
+
+    return AT_PROMPT.get(option.name, "") or IN_CONFIG.get(option.name, "")
+
+
+def _show_options() -> None:
+    """The command-line options, one a line, each with what does the same at the prompt."""
+    for line in textwrap.wrap("Typed after mcp-test-driver, before the server's command or URL.  On the right: the command "
+                              "here, or the setting in config.toml, for the same thing.", text_width() - 2):
+        print("  " + line)
+    left = max(len(o.name) for o in _options()) + 4
+    group = ""
+    for o in _options():
+        if o.group != group:
+            group = o.group
+            print(f"\n  {group}:")
+        also = _elsewhere(o)
+        room = text_width() - left - (len(also) + 2 if also else 0)
+        text = textwrap.shorten(o.help.splitlines()[0], max(room, 12), placeholder=" …")
+        print(f"  {bold(o.name)}{' ' * (left - 2 - len(o.name))}{text:<{room}}{'  ' + dim(also) if also else ''}".rstrip())
+
+
+def show_option(option: Option) -> None:
+    from .cli import AT_PROMPT, IN_CONFIG
+
+    print(f"\n  {bold(', '.join(option.names))} {option.metavar}".rstrip())
+    for line in option.help.splitlines():
+        indent = line[:len(line) - len(line.lstrip())]
+        print("\n".join(textwrap.wrap(line.strip(), text_width(), initial_indent="    " + indent,
+                                      subsequent_indent="      " + indent)))
+    print("  Given when mcp-test-driver starts.")
+    if option.name in AT_PROMPT:
+        print(f"  At this prompt: {bold(AT_PROMPT[option.name])}")
+    if option.name in IN_CONFIG:
+        print(f"  In config.toml: {bold(IN_CONFIG[option.name])}")
+    print(dim("  Topic: /help cli\n"))
+
+
+def _show_option_named(word: str) -> None:
+    """`--timeout`, `-c`, or the start of a long name."""
+    word = word.partition("=")[0]
+    exact = [o for o in _options() if word in o.names]
+    starts = exact or [o for o in _options() if any(n.startswith(word) for n in o.names)]
+    if len(starts) == 1:
+        show_option(starts[0])
+    elif starts:
+        print()
+        for o in starts:
+            _row(o.name, o.help.splitlines()[0])
+        print()
+    else:
+        print(f"\n  {red('Unknown option:')} {sanitize(word)}  " + dim("/help cli lists them.\n"))
 
 
 def show_topics() -> None:
@@ -171,7 +245,10 @@ def show_topics() -> None:
     print()
     for name in sorted(TOPICS):
         _row(f"/help {name}", TOPICS[name].summary)
-    print(dim("\n  /help names the commands in each topic.\n"))
+    print()
+    for line in textwrap.wrap("/help names the commands in each topic; /help all has a line on each.", text_width() - 2):
+        print(dim("  " + line))
+    print()
 
 
 def show_all_help() -> None:
@@ -183,6 +260,9 @@ def show_all_help() -> None:
             print(f"    {bold(f'{form:<24}')} {dim(meaning)}")
         for c in commands.in_group(topic.name):
             print(f"    {bold(f'{c.name:<16}')} {' '.join(c.aliases):7} {dim(c.summary)}")
+        if topic.name == "cli":
+            for o in _options():
+                print(f"    {bold(f'{o.name:<24}')} {dim(' '.join(o.help.split()))}")
         print()
 
 
@@ -329,6 +409,8 @@ def show_context_help_for(state: CompletionState, text: str) -> None:
     first = parts[0]
     if first.startswith("$"):
         show_topic_help(TOPICS["results"])
+    elif first.startswith("-") and first not in state.tool_names:
+        _show_option_named(first)
     elif first.startswith(commands.BUILTIN_PREFIX):
         _show_builtin_help(state, parts)
     elif len(parts) == 2 and first == _TOPIC and _show_named_topic(parts[1]):
@@ -422,7 +504,8 @@ _STOP = frozenset("a an and any are as at by can do does for from get how i in i
                   "then this to want was what when where which with".split())
 _WORDS = re.compile(r"[a-z0-9]+")
 _LOG_IN = re.compile(r"\blog (in|out)\b", re.IGNORECASE)
-_MAX_FOUND, _MAX_TOOLS = 8, 5
+_MAX_FOUND, _MAX_OTHER = 8, 5
+_OPTIONS, _TOOLS = "Options of mcp-test-driver itself:", "Tools on this server:"
 
 
 @dataclass(frozen=True)
@@ -433,6 +516,8 @@ class Entry:
     summary: str
     names: str
     also: str = ""
+    # The heading it is listed under; ours have none.
+    section: str = ""
 
 
 def _words(text: str) -> set[str]:
@@ -453,42 +538,45 @@ def _entries() -> list[Entry]:
     return out
 
 
+def _option_entries() -> list[Entry]:
+    return [Entry(o.name, " ".join(o.help.split()), " ".join(o.names), section=_OPTIONS) for o in _options()]
+
+
 def _tool_entries(state: CompletionState) -> list[Entry]:
-    return [Entry(n, " ".join(state.tool_descriptions.get(n, "").split()), n.replace("_", " "))
+    return [Entry(n, " ".join(state.tool_descriptions.get(n, "").split()), n.replace("_", " "), section=_TOOLS)
             for n in sorted(state.tool_names)]
 
 
 def search(query: str, entries: list[Entry]) -> list[Entry]:
     """The entries that match the query, best first: by how many of its words they have, then by
-    where.  One with less than half as many as the best is left out."""
+    where, then the shortest name.  One with less than half as many as the best is left out."""
     wanted = _words(_LOG_IN.sub(r"log\1", query)) - _STOP
-    found: list[tuple[int, int, int, Entry]] = []
+    found: list[tuple[int, int, int, int, Entry]] = []
     for n, e in enumerate(entries):
         names, also, summary = _words(e.names), _words(e.also), _words(e.summary)
         scores = [3 if w in names else 2 if w in also or w in summary else 0 for w in wanted]
         hits = sum(s > 0 for s in scores)
         if hits:
-            found.append((-hits, -sum(scores), n, e))
-    found.sort(key=lambda f: f[:3])
-    return [f[3] for f in found if -f[0] * 2 >= -found[0][0]]
+            found.append((-hits, -sum(scores), len(names), n, e))
+    found.sort(key=lambda f: f[:4])
+    return [f[4] for f in found if -f[0] * 2 >= -found[0][0]]
 
 
 def show_search(state: CompletionState, query: str) -> None:
-    ours, tools = search(query, _entries()), search(query, _tool_entries(state))
-    if not ours and not tools:
-        print(f"\n  Nothing matches {sanitize(query.strip())!r}.  " + dim("/help topics lists the topics, /list the tools.\n"))
+    # One search over all of them, so that a weak match among the tools is dropped for a strong one of ours.
+    found = search(query, [*_entries(), *_option_entries(), *_tool_entries(state)])
+    if not found:
+        print(f"\n  Nothing matches {sanitize(query.strip())!r}.  "
+              + dim("/help topics lists the topics, /list the tools.\n"))
         return
-    print()
-    for e in ours[:_MAX_FOUND]:
-        _row(e.shown, _brief(e.summary))
-    if len(ours) > _MAX_FOUND:
-        print(dim(f"  … and {len(ours) - _MAX_FOUND} more; add a word to narrow it"))
-    if tools:
-        print(f"\n  {dim('Tools on this server:')}" if ours else dim("  Tools on this server:"))
-        for e in tools[:_MAX_TOOLS]:
+    for section, most in (("", _MAX_FOUND), (_OPTIONS, _MAX_OTHER), (_TOOLS, _MAX_OTHER)):
+        entries = [e for e in found if e.section == section]
+        if entries:
+            print(f"\n  {dim(section)}" if section else "")
+        for e in entries[:most]:
             _row(e.shown, _brief(e.summary))
-        if len(tools) > _MAX_TOOLS:
-            print(dim(f"  … and {len(tools) - _MAX_TOOLS} more"))
+        if len(entries) > most:
+            print(dim(f"  … and {len(entries) - most} more; add a word to narrow it"))
     print()
 
 

@@ -224,6 +224,10 @@ def help_words() -> dict[str, str]:
 def _help_matches(rl: ReadlineModule, state: CompletionState, before: list[str], text: str, idx: int) -> list[str]:
     """/help: the topics first; commands and tools once a letter is typed; then a command's subcommands."""
     if len(before) == 1:
+        if text.startswith("-"):
+            from .cli import options
+
+            return sorted(n for o in options() for n in o.names if n.startswith(text))
         if text:
             return sorted(w for w in _pool(commands.Arg.HELP, state) if w.startswith(text))
         return _with_notes(rl, help_words()) if idx == 0 else sorted(help_words())

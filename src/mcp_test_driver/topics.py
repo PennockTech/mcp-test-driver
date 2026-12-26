@@ -92,7 +92,11 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
           see=("results", "checks"), lead=("/trace", "/send", "/notify", "/raw"),
           also="message wire debug"),
     Topic("session", "Log in, reconnect, refresh the lists, leave.",
-          see=("client", "server"), lead=("/auth", "/reconnect")),
+          see=("client", "cli"), lead=("/auth", "/reconnect")),
+    # Its options come from the argument parser (cli.options), not from here.
+    Topic("cli", "See the options that mcp-test-driver itself starts with.",
+          see=("session", "client"), panel="mcp-test-driver [options] TARGET", aliases=("options", "option", "flags"),
+          also="command line argument start"),
 )}
 
 

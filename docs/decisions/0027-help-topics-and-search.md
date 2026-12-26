@@ -22,10 +22,13 @@ far") but not the command's name had no way to find it.
 - Without a terminal, `/help` is `/help all`: every command on a line of
   its own, never wrapped, for `grep`.
 - `/help WORDS`, when the words name nothing, searches topics, commands,
-  subcommands, `$MCP` fields and the server's tools.  Words people use
+  subcommands, `$MCP` fields, options and the server's tools.  Words people use
   that the summary lacks go in `also=`; they are never shown.
 - What no command declares (tool calls, `$` references) is written once,
   in `topics.py`, and a test types every form at the prompt.
+- The `cli` topic is the command-line options, read from the argument
+  parser, each with the command or setting that does the same
+  (`cli.AT_PROMPT`, `cli.IN_CONFIG`).  Search and `/help --name` find them.
 - A topic may have other names (`/help tools` opens `calling`); Tab offers
   only its own.  Each page names related topics.
 - A builtin typed without its slash (`help`, `?`) is an unknown tool, and
