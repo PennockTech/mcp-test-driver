@@ -128,18 +128,17 @@ def blocks_of(result: object) -> list[Block]:
             raw += [(f"messages[{j}].content[{i}]", b) for i, b in enumerate(content)]
         else:
             raw.append((f"messages[{j}].content", content))
-    # Blocks are numbered from 1, as /result show n and save n have always taken them;
-    # each also says where it is, as a path counting from 0 like every [n].
+    # Blocks count from 0, as every number does (decision 0024); each also says where it is.
     out = []
-    for n, (path, b) in enumerate(raw, 1):
+    for n, (path, b) in enumerate(raw):
         out.append(_from_block(n, b))
         out[-1].path = path
     for i, c in enumerate(result.get("contents") or []):
-        out.append(_from_contents(len(out) + 1, c))
+        out.append(_from_contents(len(out), c))
         out[-1].path = f"contents[{i}]"
     if "structuredContent" in result:
         data = json.dumps(result["structuredContent"], indent=2, ensure_ascii=False).encode() + b"\n"
-        out.append(Block(len(out) + 1, "structured", "application/json", None, data,
+        out.append(Block(len(out), "structured", "application/json", None, data,
                          raw=result["structuredContent"], path="structuredContent"))
     _name_all(out)
     return out

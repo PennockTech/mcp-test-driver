@@ -13,7 +13,7 @@ and a single huge reply must not push out every other recent message.
 ## Decision
 
 - Every JSON-RPC message sent or received is recorded in
-  `tracelog.HISTORY`, numbered from 1 for the whole session, whether or
+  `tracelog.HISTORY`, numbered from 0 for the whole session, whether or
   not tracing is shown.  Typed lines are kept between them as comments;
   `/trace` lines themselves are not.
 - `/trace save` writes the whole message, as compact UTF-8 JSON on one

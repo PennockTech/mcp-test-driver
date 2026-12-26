@@ -44,6 +44,11 @@ mcp> $leftwards.results[0].name
   (`$0.instructions:text`); it is kept for the session, and `$1` is the
   first response after it.  Use numbers in scripts:
   "latest" moves when replies arrive between lines.
+- Every number the driver shows or takes counts from 0, as `[0]` does:
+  results, content blocks (and the `00-` file names `/result save
+  all:dir` gives them), `/trace` messages, `/icon` and the choices of an
+  elicitation form.  A negative number counts back from the newest or
+  last, so `-1` is always the last one.
 - A result's value is the JSON inside it: its `structuredContent`, else
   the JSON in its only text block, else the result itself.  `:raw` after
   a result is the JSON-RPC response it came in (`$3:raw`).
@@ -59,7 +64,7 @@ mcp> $leftwards.results[0].name
 - `/result list` lists every result kept so far, with the call each
   answered and its shape, as `$MCP.RESULTS` does.  `/result`, `/result
   show`, `/result blocks` and `/result save` take a result first
-  (`/result show $3 2`); without one they mean the last response.
+  (`/result show $3 1`, block 1 of `$3`, counting from 0); without one they mean the last response.
 - In a tool line, `${ref}` sends what a reference names: `unicode_search
   query=LEFTWARD cursor=${.nextCursor}` asks for the next page, and
   `item=${x.items[0]}` sends the object itself, not its text.  Inside
@@ -76,8 +81,8 @@ pager is (`$ | jq -r '.results[].name' |! less`); its errors are still
 cleaned.  `$x.message:text` shows a string as its text, with real line
 breaks and no quotes, and `$x.message:text | grep foo` sends the text
 rather than JSON.  `/var show`, `/result` and
-`/result show` can be piped too; `/result show $3 2 | file -` sends block
-2's octets.  Ctrl-Z and `fg` stop and resume the pager with the REPL.
+`/result show` can be piped too; `/result show $3 1 | file -` sends block
+1's octets.  Ctrl-Z and `fg` stop and resume the pager with the REPL.
 
 ### Settings per server
 
@@ -263,14 +268,14 @@ writes one block; `all:dir <dir>` writes them all, with a
 `manifest.json`, into a new directory, and `all:zip <file>` into a zip.
 Inside those, a block keeps the last segment of its URI as its name when
 that is plainly safe (letters, digits and `._+-`), so files that refer
-to each other still do; others get names such as `01-image.png`.  `/trace on`
+to each other still do; others get names such as `00-text.txt` and `01-image.png`, by block number from 0.  `/trace on`
 and `/trace off` turn display of all traffic on and off; a bare on/off
 command, such as `/trace` or `/progress`, only shows the setting.  The trace cuts each message past 1024
 UTF-8 octets and says how many it left out, so a large `data:` icon or
 tool list does not flood the terminal; `--trace-limit` and `/trace
 limit` change that, and `0` or `off` shows everything.
 
-Every message is also kept whole in a numbered history, even while
+Every message is also kept whole in a history numbered from 0, even while
 tracing is off.  `/trace list` shows the history one line per message,
 with the lines you typed between them as `#` comments, like a shell
 history file; `/trace show N` shows one message again, and `/trace save

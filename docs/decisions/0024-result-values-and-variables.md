@@ -67,8 +67,13 @@ care about, without a query language built into the driver.
   only by a later successful handshake, which renumbers nothing.  `$1`
   is the first response after it.  Before any command `$`, `$-1` and
   `$MCP.LATEST` are `$0`.  A pruned result keeps its number, so `[3]`
-  always means `$3`.  Content blocks, trace messages and icons still
-  count from 1.  `/result blocks` shows beside each block its path, as
+  always means `$3`.  Every other number counts from 0 too: content
+  blocks (and the file names `/result save all:dir` gives them, from
+  `00-`), `/trace` messages, `/icon` and the choices of an elicitation
+  form.  This broke the 1-based numbers v0.3.1 shipped, by Phil's choice:
+  one rule is easier than remembering which count is which.  Negative
+  numbers count back from the newest or last everywhere.  `/result
+  blocks` shows beside each block its path, as
   `$3:raw.result.content[0]`.
 - `/result` forms take an optional leading `$ref`; a bare number after
   `show` or `save` is still a block number.

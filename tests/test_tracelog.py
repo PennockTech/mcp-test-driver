@@ -19,11 +19,11 @@ def msg(n: int, pad: int = 0) -> dict[str, object]:
 class TestRecording:
     def test_numbers_and_negative_lookup(self) -> None:
         h = TraceHistory()
-        for i in range(1, 4):
+        for i in range(3):  # numbered from 0, as every number is (decision 0024)
             h.record(">>>", msg(i))
-        assert h.get(2).number == 2 and h.get(-1).number == 3 and h.get(-3).number == 1
-        assert json.loads(h.get(-1).data or b"") == msg(3)
-        for bad in (0, 4, -4):
+        assert h.get(1).number == 1 and h.get(-1).number == 2 and h.get(-3).number == 0
+        assert json.loads(h.get(-1).data or b"") == msg(2) and json.loads(h.get(0).data or b"") == msg(0)
+        for bad in (3, -4):
             with pytest.raises(Unavailable):
                 h.get(bad)
 
@@ -40,45 +40,45 @@ class TestRecording:
         h.comment("echo text=hi")
         h.record(">>>", msg(2))
         kinds = [i.text if isinstance(i, Comment) else i.number for i in h.entries()]
-        assert kinds == ["/tools", 1, 2, "/help", "echo text=hi", 3]
-        assert [i.text if isinstance(i, Comment) else i.number for i in h.entries(1)] == ["/help", "echo text=hi", 3]
+        assert kinds == ["/tools", 0, 1, "/help", "echo text=hi", 2]
+        assert [i.text if isinstance(i, Comment) else i.number for i in h.entries(1)] == ["/help", "echo text=hi", 2]
         assert len(h.entries(10)) == 6
 
     def test_off_records_nothing(self) -> None:
         h = TraceHistory(count=0)
         h.record(">>>", msg(1))
         h.comment("x")
-        assert h.entries() == [] and h.last == 0
+        assert h.entries() == [] and h.last == -1
 
 
 class TestBound:
     def test_count_cap_drops_oldest(self) -> None:
         h = TraceHistory(count=3)
-        for i in range(1, 6):
+        for i in range(5):
             h.record(">>>", msg(i))
-        assert h.first() == 3
-        with pytest.raises(Unavailable, match="oldest kept is 3"):
-            h.get(1)
+        assert h.first() == 2
+        with pytest.raises(Unavailable, match="oldest kept is 2"):
+            h.get(0)
 
     def test_one_large_message_does_not_push_out_small_ones(self) -> None:
         h = TraceHistory(size=100_000)  # large means 1000 octets or more
-        for i in range(1, 101):
+        for i in range(100):
             h.record("<<<", msg(i, 900))
-        h.record("<<<", msg(101, 80_000))
-        assert h.first() == 1 and h.get(101).data is not None  # all 100 small ones survive
+        h.record("<<<", msg(100, 80_000))
+        assert h.first() == 0 and h.get(100).data is not None  # all 100 small ones survive
 
     def test_only_newest_large_kept_whole(self) -> None:
         h = TraceHistory(size=100_000)
-        h.record("<<<", msg(1, 5000))
-        h.record("<<<", msg(2, 10))
-        h.record("<<<", msg(3, 6000))
-        old = h.get(1)
+        h.record("<<<", msg(0, 5000))
+        h.record("<<<", msg(1, 10))
+        h.record("<<<", msg(2, 6000))
+        old = h.get(0)
         assert old.data is None and old.size > 5000 and old.preview.startswith(b'{"jsonrpc"')
-        assert h.get(3).data is not None and h.get(2).data is not None
+        assert h.get(2).data is not None and h.get(1).data is not None
 
     def test_small_messages_share_the_budget(self) -> None:
         h = TraceHistory(size=10_000)  # large is 100 octets or more
-        for i in range(1, 400):
+        for i in range(400):
             h.record("<<<", {"i": i})
         kept = [i for i in h.entries() if isinstance(i, Message)]
         assert sum(m.size for m in kept) <= 10_000 and kept[-1].number == 399
@@ -88,7 +88,7 @@ class TestBound:
         h.record("<<<", msg(1, 5000))
         h.record("<<<", msg(2, 6000))
         h.configure(size=100_000)  # both are large now; only the newer stays whole
-        assert h.get(1).data is None and h.get(2).data is not None
+        assert h.get(0).data is None and h.get(1).data is not None
         h.configure(count=0)
         assert not h.enabled and h.entries() == []
 
@@ -125,7 +125,7 @@ def test_list_shows_stub_and_sanitizes(make_repl: ReplFactory,  # noqa: F811
     assert out[0].endswith("…[dropped, 4.9 KiB]") and len(out[0]) == 80
     assert len(out[1]) == 80 and "dropped" not in out[1]
     assert out[2] == "# evil  typed"  # escape sequence and bidi override removed
-    r.handle_line("/trace show 1")
+    r.handle_line("/trace show 0")
     shown = capsys.readouterr().out
-    assert shown.startswith("1 <<< ")  # the preview is still shown
+    assert shown.startswith("0 <<< ")  # the preview is still shown
     assert "only the newest message of 1000 octets or more" in shown and r.failures == 1

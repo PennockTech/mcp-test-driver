@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -141,7 +143,7 @@ class ResultList(ListCommand, parent=Result, name="list", hidden_top_alias=("/re
 
 
 class ResultBlocks(ListCommand, parent=Result, name="blocks",
-                   summary="its content blocks, numbered from 1, with the path to each and the file name it gets"):
+                   summary="its content blocks, numbered from 0, with the path to each and the file name it gets"):
     params = (RESULT_REF,)
 
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
@@ -188,9 +190,7 @@ class ResultShow(Command, parent=Result, name="show",
         if n is None:
             return as_json(value_of(response, repl.values.results.mode))
         blocks = _blocks(repl, a)
-        if not (n.isdigit() and 1 <= int(n) <= len(blocks)):
-            raise CommandError(f"No block {sanitize(n)!r}: the response has {len(blocks)} (/result blocks).")
-        b = blocks[int(n) - 1]
+        b = _block(blocks, n)
         if b.data is None:
             raise CommandError(f"Block {b.number} has no content to send: {b.note}.")
         return b.data
@@ -214,22 +214,25 @@ class ResultSave(SaveCommand, parent=Result, name="save",
             n = sum(b.data is not None for b in blocks)
             return Payload(zip_of(blocks), server_provenance(repl), f"{n} block{'' if n == 1 else 's'} and {MANIFEST}, zipped,",
                            advice=UNTRUSTED_MANY)
-        if not (what.isdigit() and 1 <= int(what) <= len(blocks)):
-            raise CommandError(f"No block {sanitize(what)!r}: the last response has blocks 1 to {len(blocks)} "
-                               "(/result blocks).")
-        b = blocks[int(what) - 1]
+        b = _block(blocks, what)
         if b.data is None:
             raise CommandError(f"Block {b.number} has nothing to save: {b.note}.")
         return Payload(b.data, server_provenance(repl), f"block {b.number}")
+
+
+def _block(blocks: list[Block], n: str) -> Block:
+    """Block n, counting from 0; a negative n counts back from the last (-1)."""
+    if re.fullmatch(r"-?[0-9]+", n) and -len(blocks) <= int(n) < len(blocks):
+        return blocks[int(n)]
+    where = f"blocks 0 to {len(blocks) - 1}" if blocks else "no blocks"
+    raise CommandError(f"No block {sanitize(n)!r}: the response has {where} (/result blocks).")
 
 
 def _show(response: dict[str, Any], blocks: list[Block], n: str | None) -> None:
     if n is None:
         render_response(response)
         return
-    if not (n.isdigit() and 1 <= int(n) <= len(blocks)):
-        raise CommandError(f"No block {sanitize(n)!r}: the last response has {len(blocks)} (/result blocks).")
-    b = blocks[int(n) - 1]
+    b = _block(blocks, n)
     if b.kind == "structured":
         print(safe_json(b.raw))
     elif b.kind == "resource" and isinstance(b.raw, dict) and "type" not in b.raw:

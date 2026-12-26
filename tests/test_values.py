@@ -236,15 +236,15 @@ class TestAtThePrompt:
         out(capsys)
         r.handle_line("/result $1")
         assert "first" in out(capsys)
-        r.handle_line("/result show $1 1")
+        r.handle_line("/result show $1 0")
         assert "first" in out(capsys)
-        r.handle_line("/result show 1")  # a bare number is still a block of the last response
+        r.handle_line("/result show 0")  # a bare number is still a block of the last response
         assert "second" in out(capsys)
         r.handle_line("/result blocks $-2")
-        assert "01-text.txt  $-2:raw.result.content[0]" in out(capsys)
+        assert "00-text.txt  $-2:raw.result.content[0]" in out(capsys)
         r.handle_line("/result blocks")
         assert "$2:raw.result.content[0]" in out(capsys)
-        r.handle_line(f"/result save $1 1 {tmp_path / 'one.txt'}")
+        r.handle_line(f"/result save $1 0 {tmp_path / 'one.txt'}")
         assert json.loads((tmp_path / "one.txt").read_text()) == {"text": "first"}
         r.handle_line("/result show $1.text")
         assert "not a result" in out(capsys) and r.failures == 1
@@ -327,7 +327,7 @@ class TestHints:
     def test_one_next_step_from_the_data(self) -> None:
         assert self.shape({"structuredContent": {"nextCursor": "abc"}}).endswith("· next page: ${.nextCursor}")
         png = {"content": [{"type": "text", "text": "hi"}, {"type": "image", "mimeType": "image/png", "data": "AAAA"}]}
-        assert self.shape(png).endswith("· /result save $7 2 FILE")
+        assert self.shape(png).endswith("· /result save $7 1 FILE")
         big = {"structuredContent": {"k": "v" * 3000}}
         assert self.shape(big).endswith("· $7:keys")
         assert "·" not in self.shape({"structuredContent": {"k": 1}})

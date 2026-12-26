@@ -37,8 +37,8 @@ class TestBlocks:
         assert blocks[2].data is None and blocks[2].note == "not valid base64"
         assert blocks[4].data == b"p{}" and blocks[5].data is None
         assert json.loads(blocks[6].data or b"") == {"n": 1}
-        assert [b.file for b in blocks] == ["01-text.txt", "02-image.png", "", "page.html", "style.css", "",
-                                            "07-structured.json"]
+        assert [b.file for b in blocks] == ["00-text.txt", "01-image.png", "", "page.html", "style.css", "",
+                                            "06-structured.json"]
 
     def test_prompt_and_read(self) -> None:
         prompt = blocks_of({"messages": [{"role": "user", "content": {"type": "text", "text": "a"}},
@@ -63,24 +63,24 @@ class TestBlocks:
             return {"type": "resource", "resource": {"uri": uri, "text": "t"}}
 
         blocks = blocks_of({"content": [res("file:///a/x.txt"), res("file:///b/X.TXT"), res("file:///..%2Fevil"),
-                                        res("file:///dir/"), res("file:///p/06-text.txt"),
+                                        res("file:///dir/"), res("file:///p/05-text.txt"),
                                         {"type": "text", "text": "t"}]})
         # A clash without case, or a name that decodes to a separator, gets our own name.
-        assert [b.file for b in blocks] == ["x.txt", "02-resource.bin", "03-resource.bin", "dir",
-                                            "06-text.txt", "06-06-text.txt"]
-        blocks = blocks_of({"content": [res("file:///p/01-text.txt"), {"type": "text", "text": "t"},
+        assert [b.file for b in blocks] == ["x.txt", "01-resource.bin", "02-resource.bin", "dir",
+                                            "05-text.txt", "05-05-text.txt"]
+        blocks = blocks_of({"content": [res("file:///p/00-text.txt"), {"type": "text", "text": "t"},
                                         {"type": "text", "text": "u"}]})
-        assert [b.file for b in blocks] == ["01-text.txt", "02-text.txt", "03-text.txt"]
-        blocks = blocks_of({"content": [{"type": "text", "text": "t"}, res("file:///p/01-text.txt")]})
-        assert [b.file for b in blocks] == ["01-text.txt", "02-resource.bin"]
+        assert [b.file for b in blocks] == ["00-text.txt", "01-text.txt", "02-text.txt"]
+        blocks = blocks_of({"content": [{"type": "text", "text": "t"}, res("file:///p/00-text.txt")]})
+        assert [b.file for b in blocks] == ["00-text.txt", "01-resource.bin"]
 
     def test_manifest_and_zip(self) -> None:
         blocks = blocks_of({"content": [{"type": "text", "text": "a", "annotations": {"audience": ["user"]}},
                                         {"type": "resource_link", "uri": "file:///x"}]})
         rows = json.loads(manifest(blocks))
-        assert rows[0] == {"n": 1, "type": "text", "file": "01-text.txt", "size": 1,
+        assert rows[0] == {"n": 0, "type": "text", "file": "00-text.txt", "size": 1,
                            "annotations": {"audience": ["user"]}}
         assert rows[1]["uri"] == "file:///x" and "file" not in rows[1] and rows[1]["note"]
         with zipfile.ZipFile(io.BytesIO(zip_of(blocks))) as z:
-            assert sorted(z.namelist()) == ["01-text.txt", MANIFEST]
-            assert z.read("01-text.txt") == b"a"
+            assert sorted(z.namelist()) == ["00-text.txt", MANIFEST]
+            assert z.read("00-text.txt") == b"a"

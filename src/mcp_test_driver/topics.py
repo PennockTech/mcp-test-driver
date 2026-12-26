@@ -75,7 +75,7 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
         ),
         lead=("/result", "/var", "/let"),
         also="list all so far response answer output previous earlier variable reference pipe next page "
-             "handshake initialize instructions capabilities",
+             "handshake initialize instructions capabilities block number numbering zero index",
     ),
     Topic("resources", "Read, save and watch resources; also skills and apps.",
           see=("prompts", "results"),

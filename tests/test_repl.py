@@ -235,24 +235,26 @@ class TestCommands:
         assert '"ui://app/style.css"' in capsys.readouterr().out
         r.handle_line("/result blocks")
         out = capsys.readouterr().out
-        assert "→ 02-image.png" in out and "→ page.html" in out and "file:///elsewhere" in out
+        assert "→ 01-image.png" in out and "→ page.html" in out and "file:///elsewhere" in out
         r.handle_line("/result show")
         out = capsys.readouterr().out
         assert "hi" in out and "[image image/png" in out and "[link]" in out
-        r.handle_line("/result show 3")
+        r.handle_line("/result show 2")  # blocks count from 0
         out = capsys.readouterr().out
         assert "ui://app/page.html" in out and "hi" not in out
-        r.handle_line("/result show 7")
-        assert "has 5" in capsys.readouterr().out
-        r.handle_line(f"/result save 2 {tmp_path / 'i.png'}")
+        r.handle_line("/result show -1")  # and back from the last
+        assert "[link]" in capsys.readouterr().out
+        r.handle_line("/result show 5")
+        assert "blocks 0 to 4" in capsys.readouterr().out
+        r.handle_line(f"/result save 1 {tmp_path / 'i.png'}")
         assert (tmp_path / "i.png").read_bytes() == png
-        r.handle_line(f"/result save 5 {tmp_path / 'link'}")
+        r.handle_line(f"/result save 4 {tmp_path / 'link'}")
         assert "nothing to save" in capsys.readouterr().out and not (tmp_path / "link").exists()
         r.handle_line(f"/result save 9 {tmp_path / 'nine'}")
-        assert "blocks 1 to 5" in capsys.readouterr().out
+        assert "blocks 0 to 4" in capsys.readouterr().out
         r.handle_line(f"/result save all:dir {tmp_path / 'd'}")
         assert sorted(p.name for p in (tmp_path / "d").iterdir()) == [
-            "01-text.txt", "02-image.png", "manifest.json", "page.html", "style.css"]
+            "00-text.txt", "01-image.png", "manifest.json", "page.html", "style.css"]
         assert (tmp_path / "d" / "style.css").read_text() == "p{}"
         r.handle_line(f"/result save all:dir {tmp_path / 'd'}")
         assert "already exists" in capsys.readouterr().out
@@ -265,7 +267,7 @@ class TestCommands:
         assert "already exists" in capsys.readouterr().out
         r.handle_line(f"/result save all:zip {tmp_path / 'r.zip'}")
         with zipfile.ZipFile(tmp_path / "r.zip") as z:
-            assert z.read("02-image.png") == png and "manifest.json" in z.namelist()
+            assert z.read("01-image.png") == png and "manifest.json" in z.namelist()
         r.handle_line(f"/result save all:zip {tmp_path / 'r.zip'}")
         assert "already exists" in capsys.readouterr().out
         r.handle_line(f"/result save -f all:zip {tmp_path / 'r.zip'}")
@@ -292,12 +294,12 @@ class TestCommands:
                        "tool_scripts": {"echo": [{"reply": {"content": [], "structuredContent": {"n": 1}}}]}})
         r.handle_line("/read file:///a")
         capsys.readouterr()
-        r.handle_line("/result show 1")
+        r.handle_line("/result show 0")
         out = capsys.readouterr().out
         assert "file:///a" in out and '"k": [' in out  # JSON text is pretty-printed, as when first shown
         r.handle_line("echo")
         capsys.readouterr()
-        r.handle_line("/result show 1")
+        r.handle_line("/result show 0")
         assert '"n": 1' in capsys.readouterr().out
 
     def test_send_and_notify(self, make_repl: ReplFactory, log_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -447,7 +449,7 @@ class TestCommands:
 
         r = make_repl()
         r.handle_line("/trace save 9999 x.json")
-        assert "numbered 1 to" in capsys.readouterr().out
+        assert "numbered 0 to" in capsys.readouterr().out
         r.handle_line("/trace save 1")
         assert "Usage" in capsys.readouterr().out
         r.handle_line("/trace list -w")

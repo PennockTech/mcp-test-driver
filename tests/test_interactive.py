@@ -49,7 +49,7 @@ FORM = {
 
 class TestElicitationForm:
     def test_full_form(self) -> None:
-        p = Scripted("a", "x", "Bo", "-1", "30", "", "2", "l", "1,c", "")
+        p = Scripted("a", "x", "Bo", "-1", "30", "", "1", "l", "0,c", "")
         result = ElicitationHandler(p).handle(FORM)
         assert result == {
             "action": "accept",

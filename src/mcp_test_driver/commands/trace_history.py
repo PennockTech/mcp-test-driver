@@ -30,9 +30,9 @@ _NUMBER = re.compile(r"-?[0-9]+")
 
 
 def message_number(word: str) -> int:
-    """A message number: positive, or negative to count back from the newest (-1)."""
-    if not _NUMBER.fullmatch(word) or int(word) == 0:
-        raise ValueError(f"A message number is a whole number other than 0, not {sanitize(word)!r}")
+    """A message number: from 0, or negative to count back from the newest (-1)."""
+    if not _NUMBER.fullmatch(word):
+        raise ValueError(f"A message number is a whole number, from 0 or negative, not {sanitize(word)!r}")
     return int(word)
 
 
@@ -135,9 +135,9 @@ class TraceList(ViewCommand[JsonObject | None], parent=Trace, name="list",
         if not HISTORY.enabled:
             return None
         items = HISTORY.entries(a.opt_number("n"))
-        oldest = next((i.number for i in items if isinstance(i, Message)), 0)
+        oldest = next((i.number for i in items if isinstance(i, Message)), None)
         # Say what is gone only when the list reaches back to it.
-        dropped = oldest - 1 if oldest and oldest == HISTORY.first() else 0
+        dropped = oldest if oldest is not None and oldest == HISTORY.first() else 0
         return {"dropped": dropped, "entries": [_entry(i) for i in items]}
 
     def render(self, repl: Repl, data: JsonObject | None) -> None:
@@ -147,7 +147,7 @@ class TraceList(ViewCommand[JsonObject | None], parent=Trace, name="list",
         if width is None:
             width = _width()
         if data["dropped"]:
-            print(dim(f"# messages 1–{data['dropped']} dropped from the history"))
+            print(dim(f"# messages 0–{data['dropped'] - 1} dropped from the history"))
         for e in data["entries"]:
             if "typed" in e:
                 print(dim(_fit("# ", sanitize(e["typed"]), "…", width)))  # typed by the person, so not escaped
@@ -164,7 +164,8 @@ class TraceShow(ViewCommand[JsonObject], parent=Trace, name="show",
     params = (Param("N", convert=message_number, optional=True, shown="[<N>]"),)
 
     def provide(self, repl: Repl, a: Args) -> JsonObject:
-        return _entry(_message(a.opt_number("N") or -1))
+        n = a.opt_number("N")
+        return _entry(_message(-1 if n is None else n))
 
     def render(self, repl: Repl, data: JsonObject) -> None:
         limit = self.args.opt_number("limit")

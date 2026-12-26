@@ -101,7 +101,7 @@ class TraceHistory:
         self._messages = 0
         self._comments = 0
         self._large: Message | None = None
-        self._last = 0  # number of the newest message ever recorded
+        self._last = -1  # number of the newest message ever recorded; messages count from 0
 
     # ── configuration ──────────────────────────────────────────────────
 
@@ -138,7 +138,7 @@ class TraceHistory:
     def clear(self) -> None:
         with self._lock:
             self._clear()
-            self._last = 0
+            self._last = -1
 
     def _clear(self) -> None:
         self._items.clear()
@@ -210,10 +210,10 @@ class TraceHistory:
     def last(self) -> int:
         return self._last
 
-    def first(self) -> int:
-        """Number of the oldest message still listed, or 0 if none is."""
+    def first(self) -> int | None:
+        """Number of the oldest message still listed, or None if none is."""
         with self._lock:
-            return next((i.number for i in self._items if isinstance(i, Message)), 0)
+            return next((i.number for i in self._items if isinstance(i, Message)), None)
 
     def resolve(self, n: int) -> int:
         """A message number from n; -1 is the newest, -2 the one before, and so on."""
@@ -223,10 +223,10 @@ class TraceHistory:
         """Message n (negative counts back from the newest).  Raises Unavailable saying why."""
         number = self.resolve(n)
         with self._lock:
-            if not self._last:
+            if self._last < 0:
                 raise Unavailable("No messages have been recorded yet.")
-            if number < 1 or number > self._last:
-                raise Unavailable(f"No message {n}: messages are numbered 1 to {self._last}.")
+            if number < 0 or number > self._last:
+                raise Unavailable(f"No message {n}: messages are numbered 0 to {self._last}.")
             found = next((i for i in self._items if isinstance(i, Message) and i.number == number), None)
             if found is None:
                 oldest = next((i.number for i in self._items if isinstance(i, Message)), None)

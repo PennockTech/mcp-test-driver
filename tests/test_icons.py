@@ -194,25 +194,25 @@ class TestIconCommand:
     def test_save_data_icon(self, stdio_repl, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
         r = stdio_repl(SCENARIO)
         out = tmp_path / "icon.png"
-        r.handle_line(f"/icon save 1 {out}")
+        r.handle_line(f"/icon save 0 {out}")
         assert out.read_bytes() == png(48, 48)
-        r.handle_line(f"/icon save 4 {out}")
+        r.handle_line(f"/icon save 3 {out}")
         assert "use -f to replace it" in capsys.readouterr().out
         assert out.read_bytes() == png(48, 48)
-        r.handle_line(f"/icon save -f 4 {out}")
+        r.handle_line(f"/icon save -f 3 {out}")
         assert out.read_bytes() == gif(8, 8)
 
     def test_save_warns(self, stdio_repl, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
         r = stdio_repl(SCENARIO)
-        r.handle_line(f"/icon save 2 {tmp_path / 'logo.png'}")
+        r.handle_line(f"/icon save 1 {tmp_path / 'logo.png'}")
         assert "SVG can carry script" in capsys.readouterr().out
-        r.handle_line(f"/icon save 4 {tmp_path / 'tool.png'}")
+        r.handle_line(f"/icon save 3 {tmp_path / 'tool.png'}")
         assert "does not end in .gif" in capsys.readouterr().out
 
     def test_stdio_http_icon_refused(self, stdio_repl, tmp_path: Path,  # noqa: ANN001
                                      capsys: pytest.CaptureFixture[str]) -> None:
         r = stdio_repl(SCENARIO)
-        r.handle_line(f"/icon save 3 {tmp_path / 'r.png'}")
+        r.handle_line(f"/icon save 2 {tmp_path / 'r.png'}")
         assert "only data: icons" in capsys.readouterr().out
         assert not (tmp_path / "r.png").exists()
 
@@ -220,7 +220,7 @@ class TestIconCommand:
         r = stdio_repl(SCENARIO)
         r.handle_line("/icon save 99 x.png")
         r.handle_line("/icon frob")
-        r.handle_line("/icon save 1")
+        r.handle_line("/icon save 0")
         out = capsys.readouterr().out
         assert "No icon 99" in out and out.count("Usage: /icon ") == 2
 
@@ -236,7 +236,7 @@ class TestIconCommand:
         connect(s, ConnectOptions(era="handshake"))
         r = Repl(s)
         out = tmp_path / "i.png"
-        r.handle_line(f"/icon save 1 {out}")
+        r.handle_line(f"/icon save 0 {out}")
         t.close()
         assert out.read_bytes() == png(4, 4)
         assert "icon-type-mismatch" in {f.code for f in s.findings}
