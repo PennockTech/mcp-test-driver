@@ -1,56 +1,183 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""Help output: general help, per-command help, per-tool help."""
+"""Help output: the overview, topics, commands, tools, and searching them (decision 0027)."""
 
 from __future__ import annotations
 
+import difflib
+import re
+import shutil
+import sys
+import textwrap
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from . import commands
-from .color import bold, dim, green, red, yellow
+from .color import bold, cyan_out, dim, green, red, yellow
 from .messages import JsonObject, as_obj
 from .sanitize import safe_json, sanitize, sanitize_any
+from .topics import ALL, TOPICS, Topic
+from .values import MCP
 
 if TYPE_CHECKING:
     from .completion import CompletionState
 
 
+# A panel is at least this wide, and no more than _PANEL_MAX; so 2 across from 74 columns,
+# 3 from 112, 4 from 150.
+_PANEL_MIN, _PANEL_MAX, _PANEL_GAP, _PANELS_ACROSS = 36, 44, 2, 4
+# Without a terminal, and at most, the width that text is wrapped to.
+_TEXT_WIDTH = 96
+_COL = 22
+
+
+def _terminal_width() -> int | None:
+    return shutil.get_terminal_size().columns if sys.stdout.isatty() else None
+
+
+def _text_width() -> int:
+    return max(min(_terminal_width() or _TEXT_WIDTH, _TEXT_WIDTH), 40)
+
+
 def show_general_help() -> None:
-    print()
-    for group, cmds in commands.by_group():
-        print(f"  {group}:")
-        for c in cmds:
-            alias = " ".join(c.aliases)
-            print(f"    {bold(c.name):24s} {alias:7s} {dim(c.summary)}")
+    """The topics and their commands, by name only, to fit one screen; without a terminal,
+    every command on a line of its own."""
+    width = _terminal_width()
+    if width is None:
+        show_all_help()
+        return
+    print("\n".join(overview(width)))
+
+
+def _has_help_keys() -> bool:
+    from .completion import readline_info  # which imports the commands, and they import this
+
+    return readline_info()[0] != "libedit"  # which cannot bind them
+
+
+def _more_help() -> list[str]:
+    rows = [("/help NAME", "a command or tool"), ("/help WORDS", "search"), ("/help all", "every command")]
+    if _has_help_keys():
+        rows.append(("F1, Esc-h", "help on this line"))
+    return [f"{bold(f'{left:<11}')}  {right}" for left, right in rows]
+
+
+def _flow(topic: Topic, width: int, *, inline: bool = False) -> list[str]:
+    """A topic's panel text and its commands' names, in lines of at most `width`."""
+    names = [c.name for c in commands.in_group(topic.name) if c.name != "/help"]
+    lines = [topic.panel] if topic.panel else []
+    fresh = not inline
+    for name in names:
+        if lines and not fresh and len(lines[-1]) + 2 + len(name) <= width:
+            lines[-1] += "  " + name
+        else:
+            lines.append(name)
+        fresh = False
+    return lines
+
+
+def overview(width: int) -> list[str]:
+    """The panels of a bare /help for a terminal this wide.  Each title is the command that
+    opens the topic, so nobody has to be told that it is one."""
+    across = min(_PANELS_ACROSS, (width + _PANEL_GAP) // (_PANEL_MIN + _PANEL_GAP))
+    if across < 2:
+        return _narrow_overview(width)
+    each = min((width - _PANEL_GAP * (across - 1)) // across, _PANEL_MAX)
+    panels = [_panel(f"/help {t.name}", [(s, bold(s)) for s in _flow(t, each - 3)], each) for t in TOPICS.values()]
+    panels.append(_panel("more help", [(sanitize(s), s) for s in _more_help()], each))
+    out: list[str] = []
+    for i in range(0, len(panels), across):
+        row = panels[i:i + across]
+        for k in range(max(len(p) for p in row)):
+            cells = [p[k] if k < len(p) else ("", "") for p in row]
+            line = ""
+            for n, (plain, shown) in enumerate(cells):
+                last = not any(c[0] for c in cells[n + 1:])
+                line += shown + ("" if last else " " * (each - len(plain) + _PANEL_GAP))
+                if last:
+                    break
+            out.append(line)
+    return out
+
+
+def _panel(title: str, body: list[tuple[str, str]], width: int) -> list[tuple[str, str]]:
+    """Lines as (plain text, text with colour); only the first knows its width."""
+    dash = _rule()
+    rest = dash * (width - len(title) - 4)
+    head = (f"{dash * 2} {title} {rest}", f"{dim(dash * 2)} {cyan_out(title)} {dim(rest)}")
+    return [head, *(("   " + plain, "   " + shown) for plain, shown in body)]
+
+
+def _rule() -> str:
+    try:
+        "─".encode(sys.stdout.encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return "-"
+    return "─"
+
+
+def _narrow_overview(width: int) -> list[str]:
+    label = max(len(f"/help {t}") for t in TOPICS) + 2
+    out: list[str] = []
+    for t in TOPICS.values():
+        for i, line in enumerate(_flow(t, max(width - label, 20), inline=True)):
+            out.append((cyan_out(f"/help {t.name}".ljust(label)) if i == 0 else " " * label) + bold(line))
+    keys = f"     {bold('F1, Esc-h')}: this line" if _has_help_keys() else ""
+    return [*out, "", f"{bold('/help NAME')}: command or tool  {bold('/help WORDS')}: search",
+            f"{bold('/help all')}: every command{keys}"]
+
+
+def _row(left: str, text: str, *, width: int | None = None) -> None:
+    """`left` in bold, and text beside it, wrapped under itself; server text comes in sanitized."""
+    pad = max(_COL - 2 - len(left), 2)
+    wrapped = textwrap.wrap(text, max((width or _text_width()) - _COL, 20)) or [""]
+    if len(left) > _COL - 4:
+        print(f"  {bold(left)}")
+        print(" " * _COL + wrapped[0])
+    else:
+        print(f"  {bold(left)}{' ' * pad}{wrapped[0]}")
+    for line in wrapped[1:]:
+        print(" " * _COL + line)
+
+
+def show_topic_help(topic: Topic) -> None:
+    print(f"\n  {cyan_out(topic.name)}: {topic.summary}\n")
+    for form, meaning in topic.forms:
+        _row(form, meaning)
+    if topic.name == "results":
+        for name, (meaning, _) in MCP.fields.items():
+            _row(f"$MCP.{name}", meaning)
+    if topic.forms:
         print()
-    print("  Tool invocation:")
-    rows = [
-        ("<tool>", "call with no arguments"),
-        ("<tool> key=val ...", "call with keyword arguments"),
-        ("<tool> key=[a b] ...", "list value"),
-        ("<tool> key={k: v}", "dict value"),
-        ("<tool> {...}", "call with a raw JSON object"),
-    ]
-    for left, right in rows:
-        print(f"    {bold(left):<24s}         {right}")
+    cmds = commands.in_group(topic.name)
+    for cmd in cmds:
+        _row(" ".join([cmd.name, *cmd.aliases]), cmd.summary)
+        if cmd.subcommands:
+            print(" " * _COL + dim(", ".join(cmd.subcommands)))
+    print(dim(f"\n  How to type one: /help {cmds[0].name}\n"))
+
+
+def show_all_help() -> None:
+    """Every topic's forms and commands, one a line, never wrapped: something to grep."""
     print()
-    print("  Key=value notes:")
-    print("    Booleans: exact=true  exact=false")
-    print("    Integers: decimal=10003  (parsed automatically)")
-    print("    Strings:  all other values; quote with shell rules if they contain spaces")
-    print('    Lists:    paths=[src/foo.py src/bar.py]  tags=["hello world", foo, 42]')
-    print("    Dicts:    filter={type: file, recursive: true}")
-    print()
-    print(f"  Press {bold('Tab')} to complete, {bold('F1')}/{bold('Esc-h')} for help.")
-    print()
+    for topic in TOPICS.values():
+        print(f"  {topic.name}: {topic.summary}")
+        for form, meaning in topic.forms:
+            print(f"    {bold(f'{form:<24}')} {dim(meaning)}")
+        for c in commands.in_group(topic.name):
+            print(f"    {bold(f'{c.name:<16}')} {' '.join(c.aliases):7} {dim(c.summary)}")
+        print()
 
 
 def show_command_help(cmd: type[commands.Command]) -> None:
+    """A command's usage, or one subcommand's."""
     alias = f" ({', '.join(cmd.aliases)})" if cmd.aliases else ""
-    print(f"\n  {bold(cmd.name)}{alias}: {cmd.summary}")
+    # A subcommand's usage line has its summary already.
+    print(f"\n  {bold(cmd.path())}{alias}" + (f": {cmd.summary}" if cmd.parent is None else ""))
     if cmd.usage != cmd.name:
         for line in cmd.usage.splitlines():
             print(f"    {dim(line)}")
+    print(dim(f"  Topic: /help {cmd.group}"))
     print()
 
 
@@ -153,29 +280,189 @@ def show_tool_help(state: CompletionState, name: str) -> None:
         render_tool_help(data)
 
 
+# ── finding help from what was typed ───────────────────────────────────
+
+# `/help topic NAME` reaches a topic, or `all`, past a tool of that name.
+_TOPIC = "topic"
+
+
+def is_input_line(state: CompletionState, text: str) -> bool:
+    """Whether text is (the start of) a line for the prompt, not a topic or words to search for."""
+    words = text.split()
+    if not words:
+        return False
+    if words[0][0] in "/$" or _is_tool_line(state, text):
+        return True
+    return len(words) == 1 and any(t.startswith(words[0]) for t in state.tool_names)
+
+
+def _is_tool_line(state: CompletionState, text: str) -> bool:
+    """A tool's name, alone or with arguments; `list all results` is a search even when a
+    server has a tool called list."""
+    words = text.split()
+    return words[0] in state.tool_names and (len(words) <= 2 or any("=" in w or w[0] == "{" for w in words[1:]))
+
+
 def show_context_help_for(state: CompletionState, text: str) -> None:
-    """Help for a partial input line (the F1 / Esc-h macro, and /help <x>)."""
-    parts = text.strip().split()
+    """Help for a partial input line (the F1 / Esc-h macro), a name, or words to search for."""
+    parts = commands.unalias(text.strip()).split()
     if not parts:
         show_general_help()
         return
     first = parts[0]
-    cmd = commands.resolve(first)
-    if cmd is not None:
-        if cmd.arg == commands.Arg.TOOL and len(parts) > 1:
-            show_tool_help(state, parts[1])
-        elif cmd.name == "/help" and len(parts) > 1:
-            show_context_help_for(state, " ".join(parts[1:]))
+    if first.startswith("$"):
+        show_topic_help(TOPICS["results"])
+    elif first.startswith(commands.BUILTIN_PREFIX):
+        _show_builtin_help(state, parts)
+    elif len(parts) == 2 and first == _TOPIC and _show_named_topic(parts[1]):
+        pass
+    elif _is_tool_line(state, text):
+        _show_tool_line_help(state, parts)
+        if len(parts) == 1 and (first in TOPICS or first == ALL):
+            print(dim(f"  There is a help topic called {first} too: /help {_TOPIC} {first}"))
+    elif len(parts) == 1 and _show_named_topic(first):
+        pass
+    elif (cmd := _command_named(parts)) is not None:
+        show_command_help(cmd)
+    else:
+        show_search(state, text)
+
+
+def _show_named_topic(name: str) -> bool:
+    if name.lower() == ALL:
+        show_all_help()
+        return True
+    topic = TOPICS.get(name.lower())
+    if topic is not None:
+        show_topic_help(topic)
+    return topic is not None
+
+
+def _command_named(parts: list[str]) -> type[commands.Command] | None:
+    """`trace`, `trace save`: a command or subcommand, typed without its slash and nothing after."""
+    cmd = commands.resolve(commands.BUILTIN_PREFIX + parts[0].lower())
+    if cmd is None or len(parts) == 1:
+        return cmd
+    sub = cmd.sub_words.get(parts[1].lower())
+    return cmd.subcommands[sub] if sub is not None and len(parts) == 2 else None
+
+
+def _show_builtin_help(state: CompletionState, parts: list[str]) -> None:
+    cmd = commands.resolve(parts[0])
+    if cmd is None:
+        # F1 part way through a name, or a slip.
+        starts = sorted({c for w in commands.all_words() if w.startswith(parts[0]) and (c := commands.resolve(w))},
+                        key=lambda c: c.name)
+        if starts:
+            print()
+            for c in starts:
+                _row(c.name, c.summary)
+            print()
         else:
-            show_command_help(cmd)
+            print(f"\n  {red(unknown_command(parts[0]))}\n")
+    elif cmd.arg == commands.Arg.TOOL and len(parts) > 1:
+        show_tool_help(state, parts[1])
+    elif cmd.arg == commands.Arg.HELP and len(parts) > 1:
+        show_context_help_for(state, " ".join(parts[1:]))
+    elif len(parts) > 1 and (sub := cmd.sub_words.get(parts[1].lower())) is not None:
+        show_command_help(cmd.subcommands[sub])
+    else:
+        show_command_help(cmd)
+
+
+def _show_tool_line_help(state: CompletionState, parts: list[str]) -> None:
+    if len(parts) > 1 and "=" in parts[-1]:
+        key = parts[-1].partition("=")[0]
+        desc = state.arg_descriptions.get(f"{parts[0]}:{key}")
+        if desc:
+            print(f"\n  {bold(key)}: {desc}")
+            return
+    show_tool_help(state, parts[0])
+
+
+def unknown_command(word: str) -> str:
+    """The error for a command that does not exist, with the names closest to it."""
+    close = difflib.get_close_matches(word.lower(), sorted(commands.all_words()), n=3, cutoff=0.7)
+    names = list(dict.fromkeys(c.name for w in close if (c := commands.resolve(w))))
+    hint = f"Did you mean {' or '.join(names)}?  " if names else ""
+    return f"Unknown command: {sanitize(word)}\n" + dim(f'{hint}Type "/help" for the topics.')
+
+
+# ── search ─────────────────────────────────────────────────────────────
+
+_STOP = frozenset("a an and any are as at by can do does for from get how i in is it me my of on or see show that the "
+                  "then this to want was what when where which with".split())
+_WORDS = re.compile(r"[a-z0-9]+")
+_LOG_IN = re.compile(r"\blog (in|out)\b", re.IGNORECASE)
+_MAX_FOUND, _MAX_TOOLS = 8, 5
+
+
+@dataclass(frozen=True)
+class Entry:
+    """Something search can find: how to show it, and its words by how much each counts."""
+
+    shown: str
+    summary: str
+    names: str
+    also: str = ""
+
+
+def _words(text: str) -> set[str]:
+    """Lower-case words, a plural as its singular."""
+    return {w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in _WORDS.findall(text.lower())}
+
+
+def _entries() -> list[Entry]:
+    """Topics, commands, subcommands and $MCP fields.  A hidden alias counts as a name, but what
+    is shown is always the current one."""
+    out = [Entry(f"/help {t.name}", t.summary, t.name, " ".join([t.also, *(m for _, m in t.forms)]))
+           for t in TOPICS.values()]
+    for c in commands.REGISTRY.values():
+        out.append(Entry(c.name, c.summary, " ".join([c.name, *c.aliases, *c.hidden_aliases]), c.also))
+        out += [Entry(s.path(), s.summary, " ".join([s.path(), *s.aliases, *s.hidden_aliases]), f"{s.also} {c.also}")
+                for s in c.subcommands.values()]
+    out += [Entry(f"$MCP.{k}", desc, f"$MCP {k}", MCP.also.get(k, "")) for k, (desc, _) in MCP.fields.items()]
+    return out
+
+
+def _tool_entries(state: CompletionState) -> list[Entry]:
+    return [Entry(n, " ".join(state.tool_descriptions.get(n, "").split()), n.replace("_", " "))
+            for n in sorted(state.tool_names)]
+
+
+def search(query: str, entries: list[Entry]) -> list[Entry]:
+    """The entries that match the query, best first: by how many of its words they have, then by
+    where.  One with less than half as many as the best is left out."""
+    wanted = _words(_LOG_IN.sub(r"log\1", query)) - _STOP
+    found: list[tuple[int, int, int, Entry]] = []
+    for n, e in enumerate(entries):
+        names, also, summary = _words(e.names), _words(e.also), _words(e.summary)
+        scores = [3 if w in names else 2 if w in also or w in summary else 0 for w in wanted]
+        hits = sum(s > 0 for s in scores)
+        if hits:
+            found.append((-hits, -sum(scores), n, e))
+    found.sort(key=lambda f: f[:3])
+    return [f[3] for f in found if -f[0] * 2 >= -found[0][0]]
+
+
+def show_search(state: CompletionState, query: str) -> None:
+    ours, tools = search(query, _entries()), search(query, _tool_entries(state))
+    if not ours and not tools:
+        print(f"\n  Nothing matches {sanitize(query.strip())!r}.  " + dim("/help lists the topics, /list the tools.\n"))
         return
-    if first in state.tool_names:
-        if len(parts) > 1 and "=" in parts[-1]:
-            key = parts[-1].partition("=")[0]
-            desc = state.arg_descriptions.get(f"{first}:{key}")
-            if desc:
-                print(f"\n  {bold(key)}: {desc}")
-                return
-        show_tool_help(state, first)
-        return
-    print(f"\n  {red('Unknown:')} {sanitize(first)}", dim("(type '/list' to see tools)"))
+    print()
+    for e in ours[:_MAX_FOUND]:
+        _row(e.shown, _brief(e.summary))
+    if len(ours) > _MAX_FOUND:
+        print(dim(f"  … and {len(ours) - _MAX_FOUND} more; add a word to narrow it"))
+    if tools:
+        print(f"\n  {dim('Tools on this server:')}" if ours else dim("  Tools on this server:"))
+        for e in tools[:_MAX_TOOLS]:
+            _row(e.shown, _brief(e.summary))
+        if len(tools) > _MAX_TOOLS:
+            print(dim(f"  … and {len(tools) - _MAX_TOOLS} more"))
+    print()
+
+
+def _brief(text: str) -> str:
+    return textwrap.shorten(text, max(_text_width() - _COL, 20), placeholder=" …")

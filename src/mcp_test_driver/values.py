@@ -229,6 +229,8 @@ class Tree:
 
     fields: dict[str, tuple[str, Callable[[Repl], Node]]]
     name: str
+    # Other words people may search /help for, by field; never shown.
+    also: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -257,7 +259,7 @@ MCP = Tree({
     "RESULTS": ("every kept result, by number: $MCP.RESULTS[3] is $3", lambda repl: ResultsNode()),
     "URL": ("the endpoint connected to (null over stdio)", _url),
     "TOOLS": ("the tools the server listed", _tools),
-}, "$MCP")
+}, "$MCP", also={"RESULTS": "list all so far previous earlier history", "LATEST": "last"})
 
 
 # ── parsing ────────────────────────────────────────────────────────────

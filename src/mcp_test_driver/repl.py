@@ -18,6 +18,7 @@ from .completion import (
 )
 from .diagnostics import Level, print_findings
 from .fetch import JsonFetcher
+from .helptext import unknown_command
 from .lineinput import read_line
 from .net import NetConfig
 from .parse import parse_args
@@ -295,7 +296,7 @@ class Repl:
                 return True
             if word.startswith(commands.BUILTIN_PREFIX):
                 if cmd is None:
-                    raise commands.CommandError(f"Unknown command: {sanitize(word)}\n" + dim('Type "/help" for usage.'))
+                    raise commands.CommandError(unknown_command(word))
                 return cmd.dispatch(self, rest) is not False
             self.invoke_tool(word, rest)
         except commands.UsageError as e:

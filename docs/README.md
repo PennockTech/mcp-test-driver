@@ -46,6 +46,7 @@ new decision supersedes one.
 | [0024](decisions/0024-result-values-and-variables.md) | Every shown response is a numbered result; `$` references (`$`, `$3`, `$-1`, `$name`, `$MCP.*`) name results and the JSON inside them; `:raw` and `:keys` are modifiers, never keys; `$MCP` is read-only. |
 | [0025](decisions/0025-per-server-settings-and-history.md) | REPL settings (`hints`, `result_value`, history) can be set per server in `[server."URL"]` and `[server.stdio]` blocks; the history file is opt-in, per server or shared by name, 0600, and skips lines typed with a leading space. |
 | [0026](decisions/0026-references-in-tool-arguments.md) | `${ref}` in a tool line's argument values sends the value it names (by value when it is the whole argument, as text inside longer text); bare `$` there stays literal; `$${` is a literal `${`. |
+| [0027](decisions/0027-help-topics-and-search.md) | `/help` is panels of names that fit a screen, titled with the command that opens each topic; topics, pages and search are built from the command declarations, and words that name nothing are searched for. |
 
 Record a new decision when a change sets a rule that later work must
 respect, or reverses one above: copy

@@ -36,7 +36,7 @@ def _status(repl: Repl) -> None:
     _render_client(_client(repl))
 
 
-class Client(ViewCommand[JsonObject], name="/client", group="Client",
+class Client(ViewCommand[JsonObject], name="/client", group="client",
              summary="Show the capabilities and per-request options we send"):
     def provide(self, repl: Repl, a: Args) -> JsonObject:
         return _client(repl)
@@ -45,7 +45,7 @@ class Client(ViewCommand[JsonObject], name="/client", group="Client",
         _render_client(data)
 
 
-class Elicitation(Command, name="/elicitation", group="Client",
+class Elicitation(Command, name="/elicitation", group="client",
                   summary="Answer server elicitation requests interactively"):
     own_usage = "show the client capabilities"
 
@@ -82,7 +82,7 @@ class ElicitationOff(Command, parent=Elicitation, name="off", summary="stop decl
         print(dim(_REQUIRES_RECONNECT))
 
 
-class Sampling(OnOffCommand, name="/sampling", group="Client",
+class Sampling(OnOffCommand, name="/sampling", group="client",
                summary="Answer server sampling requests yourself (you play the LLM)"):
     own_usage = "show the client capabilities, or turn sampling on or off"
 
@@ -102,7 +102,7 @@ class Sampling(OnOffCommand, name="/sampling", group="Client",
             print(dim(_REQUIRES_RECONNECT))
 
 
-class Progress(OnOffCommand, name="/progress", group="Client",
+class Progress(OnOffCommand, name="/progress", group="client",
                summary="Attach progress tokens to calls, so servers can report progress"):
     own_usage = "show whether progress tokens are sent, or turn them on or off"
 
@@ -113,7 +113,7 @@ class Progress(OnOffCommand, name="/progress", group="Client",
         print(dim(f"Progress tokens {'on' if repl.session.progress else 'off'}."))
 
 
-class Otel(OnOffCommand, name="/otel", group="Client",
+class Otel(OnOffCommand, name="/otel", group="client",
            summary="Send an OpenTelemetry traceparent with each request (printed, for correlation)"):
     own_usage = "show whether a traceparent is sent, or turn it on or off"
 

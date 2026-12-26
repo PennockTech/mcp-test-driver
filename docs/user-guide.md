@@ -1,8 +1,9 @@
 # User guide
 
 What the [README](../README.md) leaves out.  For the full list of options
-run `mcp-test-driver --help`; for commands, `/help` and `/help <command>`
-at the prompt.  This guide explains behaviour, not syntax.
+run `mcp-test-driver --help`; for commands, `/help` at the
+prompt: it lists the topics, `/help <topic|command|tool>` says more, and
+any other words are searched for (`/help save image`).  This guide explains behaviour, not syntax.
 
 ## Calling things
 

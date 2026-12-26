@@ -1,0 +1,204 @@
+# Copyright 2026 Phil Pennock — see LICENSE file.
+
+"""Tests for /help: the overview, topics, search and what F1 finds (decision 0027)."""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import sys
+from unittest.mock import patch
+
+import pytest
+
+from mcp_test_driver import commands, helptext
+from mcp_test_driver.completion import CompletionState, make_completer
+from mcp_test_driver.sanitize import sanitize
+from mcp_test_driver.topics import TOPICS
+from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (a fixture)
+
+TOOLS = [
+    {"name": "echo", "description": "Echo text", "inputSchema": {"type": "object", "properties": {"text": {}}}},
+    {"name": "results", "description": "Named like a topic"},
+    {"name": "list", "description": "Named like \x1b[31ma command"},
+]
+STATE = CompletionState.from_tools(TOOLS)
+NO_TOOLS = CompletionState()
+
+
+def help_for(capsys: pytest.CaptureFixture[str], text: str, state: CompletionState = NO_TOOLS) -> str:
+    helptext.show_context_help_for(state, text)
+    return capsys.readouterr().out
+
+
+def found(capsys: pytest.CaptureFixture[str], words: str) -> list[str]:
+    """What a search shows, best first."""
+    out = help_for(capsys, words)
+    return [m[1].strip() for m in re.finditer(r"^  ([$/]\S+(?: [a-z]+)?)(?:  |$)", out, re.MULTILINE)]
+
+
+class TestOverview:
+    @pytest.mark.parametrize("width", [50, 60, 73, 74, 80, 100, 112, 120, 150, 200, 300])
+    def test_fits_a_screen_and_names_every_topic_and_command(self, width: int) -> None:
+        lines = [sanitize(line) for line in helptext.overview(width)]
+        assert len(lines) <= 23 and max(map(len, lines)) <= width  # a line is left for the prompt
+        words = " ".join(lines).split()
+        assert set(commands.REGISTRY) <= set(words)
+        for topic in TOPICS:
+            assert any(f"/help {topic}" in line for line in lines)
+
+    @pytest.mark.parametrize(("width", "across"), [(73, 0), (74, 2), (111, 2), (112, 3), (149, 3), (150, 4), (400, 4)])
+    def test_as_many_panels_as_fit_up_to_four(self, width: int, across: int) -> None:
+        assert sanitize(helptext.overview(width)[0]).count("── /help") == across
+
+    def test_plain_rules_when_the_terminal_cannot_show_lines(self) -> None:
+        with patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii")):
+            assert helptext.overview(80)[0].startswith("-- /help calling ---")
+
+    def test_the_terminal_width_is_used(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with patch("sys.stdout.isatty", return_value=True), \
+                patch("shutil.get_terminal_size", return_value=os.terminal_size((160, 24))):
+            helptext.show_general_help()
+        assert sanitize(capsys.readouterr().out).splitlines()[0].count("/help") == 4
+
+    def test_no_terminal_gets_one_command_a_line(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "")
+        assert out == help_for(capsys, "all")
+        for c in commands.REGISTRY.values():
+            assert [line for line in out.splitlines() if line.split()[:1] == [c.name] and c.summary in line], c.name
+
+    def test_f1_is_left_out_where_it_cannot_be_bound(self) -> None:
+        with patch("mcp_test_driver.completion.readline_info", return_value=("libedit", "unknown")):
+            assert "F1" not in "\n".join(helptext.overview(80))
+
+
+class TestTopics:
+    def test_lead_commands_are_in_their_topic(self) -> None:
+        for t in TOPICS.values():
+            assert set(t.lead) <= {c.name for c in commands.in_group(t.name)}, t.name
+
+    def test_a_topic_page_has_its_commands_and_subcommands(self, capsys: pytest.CaptureFixture[str]) -> None:
+        for t in TOPICS.values():
+            out = help_for(capsys, t.name)
+            for c in commands.in_group(t.name):
+                assert f"  {c.name}" in out
+                assert ", ".join(c.subcommands) in out
+
+    def test_results_topic_lists_the_mcp_fields(self, capsys: pytest.CaptureFixture[str]) -> None:
+        for text in ("results", "Results", "topic results", "$MCP.RESULTS", "$x.foo"):
+            assert "$MCP.RESULTS" in help_for(capsys, text), text
+
+    def test_every_form_works_as_typed(self, make_repl: ReplFactory,  # noqa: F811
+                                       capsys: pytest.CaptureFixture[str]) -> None:
+        reply = {"content": [], "structuredContent": {"id": 7, "items": [{"name": "n"}]}}
+        r = make_repl({"tool_scripts": {"echo": [{"reply": reply}]}})
+        for topic in TOPICS.values():
+            for form, _ in topic.forms:
+                for _ in range(3):  # so that $3 and $-2 exist, and $ is the reply
+                    r.handle_line("echo")
+                for typed in form.split("  "):
+                    r.handle_line(typed.replace("TOOL", "echo").replace("jq .", "cat"))
+                    assert r.failures == 0, (typed, capsys.readouterr().out)
+
+
+class TestNames:
+    def test_commands_and_subcommands_with_or_without_the_slash(self, capsys: pytest.CaptureFixture[str]) -> None:
+        assert help_for(capsys, "/trace") == help_for(capsys, "trace")
+        one = help_for(capsys, "/trace save")
+        assert one == help_for(capsys, "trace save") == help_for(capsys, "/trace save 3 x")
+        assert "/trace save [-f] <N> <file>" in one and "/trace list" not in one
+
+    def test_a_hidden_alias_of_a_subcommand_gets_its_help(self, capsys: pytest.CaptureFixture[str]) -> None:
+        assert help_for(capsys, "/results") == help_for(capsys, "/result list")
+
+    def test_part_of_a_command_lists_what_it_could_be(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "/res")
+        assert "/resource " in out and "/result " in out and "/resources" not in out and "Unknown" not in out
+
+    def test_a_tool_wins_over_a_topic_and_says_so(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "results", STATE)
+        assert "Named like a topic" in out and "/help topic results" in out
+        assert "$MCP.RESULTS" in help_for(capsys, "topic results", STATE)
+
+    def test_words_after_a_tools_name_are_a_search(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "list of results so far", STATE)
+        assert "$MCP.RESULTS" in out and "Tools on this server:" in out and "\x1b" not in out
+        assert "Echo text" in help_for(capsys, "echo te", STATE)
+        assert "Echo text" in help_for(capsys, "echo text=a b c", STATE)
+
+    def test_unknown_command_suggests_close_names(self, make_repl: ReplFactory,  # noqa: F811
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl()
+        r.handle_line("/resuls")
+        out = capsys.readouterr().out
+        assert "Unknown command: /resuls" in out and "Did you mean /result" in out and r.failures == 1
+        r.handle_line("/zzz")
+        assert "Did you mean" not in capsys.readouterr().out
+
+
+class TestSearch:
+    """Each is something a person might type who knows the task, not the command."""
+
+    @pytest.mark.parametrize(("words", "first"), [
+        ("list of results so far", "/result list"),
+        ("results so far", "/result list"),
+        ("all previous results", "/result list"),
+        ("save image", "/icon save"),
+        ("save an icon", "/icon save"),
+        ("log in", "/auth login"),
+        ("message history", "/trace"),
+        ("reload tools", "/cache-flush"),
+    ])
+    def test_finds_the_command_in_the_first_three(self, capsys: pytest.CaptureFixture[str], words: str,
+                                                  first: str) -> None:
+        assert first in found(capsys, words)[:3]
+
+    def test_the_list_of_results_comes_first(self, capsys: pytest.CaptureFixture[str]) -> None:
+        first, *others = found(capsys, "list of results so far")
+        assert first == "/result list" and {"$MCP.RESULTS", "/help results"} <= set(others)
+
+    def test_a_hidden_alias_matches_but_is_not_shown(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "last thing")
+        assert "/result " in out and "/last" not in out
+
+    @pytest.mark.parametrize("words", ["zzbogus", "how do i", "\x1b[31mzz"])
+    def test_nothing_found(self, capsys: pytest.CaptureFixture[str], words: str) -> None:
+        out = help_for(capsys, words)
+        assert "Nothing matches" in out and "\x1b" not in out
+
+
+class TestRestoreAndTab:
+    @pytest.mark.parametrize(("text", "kept"), [
+        ("/res", True), ("/trace save", True), ("$x.y", True), ("echo", True), ("ech", True), ("echo text=a", True),
+        ("protocol", False), ("save image", False), ("list of results so far", False), ("", False),
+    ])
+    def test_only_a_prompt_line_is_put_back(self, text: str, kept: bool) -> None:
+        assert helptext.is_input_line(STATE, text) is kept
+
+    @staticmethod
+    def tab(line: str, state: CompletionState = STATE) -> list[str]:
+        text = line.rsplit(" ", 1)[-1]
+
+        class Readline:
+            def get_line_buffer(self) -> str:
+                return line
+
+            def get_begidx(self) -> int:
+                return len(line) - len(text)
+
+        with patch("mcp_test_driver.completion._get_readline", return_value=Readline()):
+            complete = make_completer(state)
+            out: list[str] = []
+            while (word := complete(text, len(out))) is not None:
+                out.append(word)
+        return out
+
+    def test_tab_offers_topics_first_then_everything(self) -> None:
+        assert self.tab("/help ") == sorted([*TOPICS, "all"])
+        assert self.tab("/help ec") == ["echo"]
+        assert self.tab("/help /res") == ["/resource", "/result"]
+        assert self.tab("/help topic re") == ["resources", "results"]
+        assert self.tab("/help /trace s") == ["save", "show"]
+        assert self.tab("/help /describe e") == ["echo"]
+        assert self.tab("/help zz more") == []

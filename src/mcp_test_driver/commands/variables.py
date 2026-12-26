@@ -38,7 +38,7 @@ def describe(value: JsonValue) -> str:
     return f"{kind}, {human_size(len(serialize(v)))}"
 
 
-class Var(ListCommand, name="/var", group="Diagnostics",
+class Var(ListCommand, name="/var", group="results", also="keep remember",
           summary="Variables naming results and values in them; $name := $ref sets one"):
     own_usage = "list the variables"
     empty = 'No variables.  Set one with $name := $ (the latest result) or /var set name $ref.'
@@ -77,7 +77,7 @@ class VarSet(VarAssign, parent=Var, name="set", summary="set name to what the re
     pass
 
 
-class Let(VarAssign, name="/let", group="Diagnostics", summary="Set a variable: /let name $ref (as /var set)"):
+class Let(VarAssign, name="/let", group="results", summary="Set a variable: /let name $ref (as /var set)"):
     pass
 
 
@@ -148,7 +148,7 @@ class VarSave(SaveCommand, parent=Var, name="save",
         return Payload(data, server_provenance(repl), sanitize(a.text("ref")), advice=UNTRUSTED)
 
 
-class Hints(OnOffCommand, name="/hints", group="Session",
+class Hints(OnOffCommand, name="/hints", group="results",
             summary="The line after each result that says how to reach it and what is in it"):
     own_usage = "show whether hints are on, or turn them on or off"
 

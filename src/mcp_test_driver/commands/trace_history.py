@@ -92,7 +92,7 @@ def _list_line(m: JsonObject, width: int) -> str:
     return line.replace(m["direction"], _arrow(m["direction"]), 1)
 
 
-class Trace(OnOffCommand, name="/trace", alias="/t", group="Session",
+class Trace(OnOffCommand, name="/trace", alias="/t", group="protocol", also="history log wire debug",
             summary="JSON-RPC protocol tracing; list and save past messages"):
     own_usage = "show the trace settings, or turn tracing on or off"
     notes = "Messages are recorded in the history even with tracing off."

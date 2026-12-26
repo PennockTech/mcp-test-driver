@@ -5,7 +5,7 @@
 A command is a class.  The class statement names it and its place; the body
 declares its parameters and flags and implements `run()`:
 
-    class Read(Command, name="/read", alias="/r", group="Resources", summary="Read a resource by URI"):
+    class Read(Command, name="/read", alias="/r", group="resources", summary="Read a resource by URI"):
         params = (Param("uri", complete=Arg.RESOURCE),)
 
         def run(self, repl: Repl, a: Args) -> None:
@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, ClassVar, cast, final
 from ..color import dim
 from ..messages import JsonObject
 from ..sanitize import sanitize
+from ..topics import TOPICS
 
 if TYPE_CHECKING:
     from ..repl import Repl
@@ -49,8 +50,8 @@ if TYPE_CHECKING:
 # sanitization so that a malicious server cannot shadow builtins.
 BUILTIN_PREFIX = "/"
 
-# Display order of groups in /help.
-GROUPS = ("Tools", "Resources", "Prompts", "Server", "Client", "Protocol", "Diagnostics", "Auth", "Session")
+# The help topics, in display order; every command belongs to one.
+GROUPS = tuple(TOPICS)
 
 SKILL_HINT = "See the add-command skill (.claude/skills/add-command/SKILL.md)."
 
@@ -63,7 +64,7 @@ class Arg(StrEnum):
     PROMPT = "prompt"
     RESOURCE = "resource"
     RESOURCE_TARGET = "resource_target"  # a listed URI, or a resource's unambiguous name
-    COMMAND = "command"
+    HELP = "help"  # what /help takes: topics, commands, tools
     METHOD = "method"
     LEVEL = "level"
     APP = "app"
@@ -297,6 +298,8 @@ class Command:
     hidden_aliases: ClassVar[tuple[str, ...]] = ()
     group: ClassVar[str] = ""
     summary: ClassVar[str] = ""
+    # Other words people may search /help for; never shown.
+    also: ClassVar[str] = ""
 
     # Declared in the class body.
     params: ClassVar[tuple[Param, ...]] = ()
@@ -325,6 +328,7 @@ class Command:
         parent: type[Command] | None = None,
         group: str = "",
         summary: str = "",
+        also: str = "",
         alias: str | tuple[str, ...] = (),
         hidden_alias: tuple[str, ...] = (),
         hidden_top_alias: tuple[str, ...] = (),
@@ -334,15 +338,15 @@ class Command:
         _check_final(cls)
         _check_params(cls)
         if not name:
-            if parent or group or summary or alias or hidden_alias or hidden_top_alias:
-                _refuse(cls, "an abstract base takes no parent, group, summary or aliases; give it a name")
+            if parent or group or summary or also or alias or hidden_alias or hidden_top_alias:
+                _refuse(cls, "an abstract base takes no parent, group, summary, also or aliases; give it a name")
             return
         if not summary:
             _refuse(cls, "give summary=, the line /help (or the parent's usage) shows for it")
         _check_abstract(cls)
         if cls.default is not None and "run" in vars(cls):
             _refuse(cls, "a command with a default subcommand has no run() of its own")
-        cls.name, cls.parent, cls.summary = name, parent, summary
+        cls.name, cls.parent, cls.summary, cls.also = name, parent, summary, also
         cls.aliases = (alias,) if isinstance(alias, str) else tuple(alias)
         cls.hidden_aliases = tuple(hidden_alias)
         cls.subcommands, cls.sub_words = {}, {}
@@ -640,13 +644,11 @@ def all_words() -> set[str]:
     return set(REGISTRY) | set(ALIASES)
 
 
-def by_group() -> list[tuple[str, list[type[Command]]]]:
-    out = []
-    for g in GROUPS:
-        cmds = sorted((c for c in REGISTRY.values() if c.group == g), key=lambda c: c.name)
-        if cmds:
-            out.append((g, cmds))
-    return out
+def in_group(group: str) -> list[type[Command]]:
+    """A topic's commands, in the order help shows them."""
+    lead = TOPICS[group].lead
+    return sorted((c for c in REGISTRY.values() if c.group == group),
+                  key=lambda c: (lead.index(c.name) if c.name in lead else len(lead), c.name))
 
 
 def display_tool_name(raw: str) -> str:

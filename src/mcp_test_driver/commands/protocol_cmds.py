@@ -34,7 +34,8 @@ _METHOD = Param("method", complete=Arg.METHOD)
 _PARAMS = Param("params", rest=True, optional=True, shown="[key=val ... | {json}]")
 
 
-class Send(Command, name="/send", group="Protocol", summary="Send any JSON-RPC request and show the response"):
+class Send(Command, name="/send", group="protocol",
+           also="request method", summary="Send any JSON-RPC request and show the response"):
     params = (_METHOD, _PARAMS)
     notes = "Framing (_meta, headers) follows the negotiated revision; use /raw to bypass it."
 
@@ -47,7 +48,7 @@ class Send(Command, name="/send", group="Protocol", summary="Send any JSON-RPC r
             repl.show(resp)
 
 
-class Notify(Command, name="/notify", group="Protocol", summary="Send any JSON-RPC notification"):
+class Notify(Command, name="/notify", group="protocol", summary="Send any JSON-RPC notification"):
     params = (_METHOD, _PARAMS)
 
     def run(self, repl: Repl, a: Args) -> None:
@@ -60,7 +61,7 @@ def _ids(payload: Any) -> list[Any]:
     return [m["id"] for m in items if isinstance(m, dict) and "id" in m and "method" in m]
 
 
-class Raw(Command, name="/raw", group="Protocol",
+class Raw(Command, name="/raw", group="protocol",
           summary="Send a payload exactly as typed (JSON, batch array, or invalid text)"):
     params = (Param("text", rest=True),)
     notes = ("Valid JSON is sent as-is (no _meta added); anything else is sent as raw\n"
@@ -111,7 +112,7 @@ def _collect(repl: Repl, expected: list[Any]) -> None:
         print(dim(f"(no response for id(s) {', '.join(map(str, pending))})"))
 
 
-class Meta(Command, name="/meta", group="Protocol", summary="Show or set sticky _meta fields added to every request"):
+class Meta(Command, name="/meta", group="protocol", summary="Show or set sticky _meta fields added to every request"):
     params = (Param("fields", rest=True, optional=True, shown="[key=val ...]"),)
     own_usage = "show, or set"
 
@@ -132,7 +133,7 @@ class MetaClear(Command, parent=Meta, name="clear", summary="remove all"):
         print(dim("Sticky _meta cleared."))
 
 
-class Header(Command, name="/header", group="Protocol", summary="Show or set sticky HTTP headers"):
+class Header(Command, name="/header", group="protocol", also="http", summary="Show or set sticky HTTP headers"):
     params = (Param("header", rest=True, optional=True, shown="[Name: value]"),)
     own_usage = "show, or set (an empty value removes it)"
 

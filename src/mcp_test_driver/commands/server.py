@@ -37,7 +37,7 @@ class _CachedList(ListCommand):
         return repl.cache.ensure(repl.session, self.kind)
 
 
-class ToolList(_CachedList, name="/list", alias="/l", group="Tools", summary="List available tools"):
+class ToolList(_CachedList, name="/list", alias="/l", group="calling", summary="List available tools"):
     kind = "tools"
     empty = "No tools available."
 
@@ -55,7 +55,7 @@ class ToolList(_CachedList, name="/list", alias="/l", group="Tools", summary="Li
         return [f"{line}: {dim(first_line)}"]
 
 
-class Describe(ViewCommand[JsonObject], name="/describe", alias="/d", group="Tools",
+class Describe(ViewCommand[JsonObject], name="/describe", alias="/d", group="calling", also="schema argument help",
                summary="Show a tool's full definition"):
     params = (Param("tool", complete=Arg.TOOL),)
 
@@ -86,7 +86,7 @@ def _resource_like_lines(r: JsonObject, uri_key: str) -> list[str]:
     return [line] + ([f"    {dim(sanitize_any(r['description']))}"] if r.get("description") else [])
 
 
-class Resource(Command, name="/resource", alias="/lr", hidden_alias=("/resources",), group="Resources",
+class Resource(Command, name="/resource", alias="/lr", hidden_alias=("/resources",), group="resources",
                summary="List resources, or save one to a file"):
     default = "list"
 
@@ -139,7 +139,7 @@ def _resource_uri(repl: Repl, target: str) -> str:
     return uris[0] if uris else target
 
 
-class Templates(_CachedList, name="/templates", alias="/lt", group="Resources", summary="List resource templates"):
+class Templates(_CachedList, name="/templates", alias="/lt", group="resources", summary="List resource templates"):
     kind = "templates"
     empty = "No resource templates available."
 
@@ -147,14 +147,15 @@ class Templates(_CachedList, name="/templates", alias="/lt", group="Resources", 
         return _resource_like_lines(item, "uriTemplate")
 
 
-class Read(Command, name="/read", alias="/r", group="Resources", summary="Read a resource by URI"):
+class Read(Command, name="/read", alias="/r", group="resources", summary="Read a resource by URI"):
     params = (Param("uri", complete=Arg.RESOURCE),)
 
     def run(self, repl: Repl, a: Args) -> None:
         repl.show(repl.session.read_resource(a.text("uri")))
 
 
-class Subscribe(Command, name="/subscribe", alias="/sub", group="Resources", summary="Subscribe to resource updates"):
+class Subscribe(Command, name="/subscribe", alias="/sub", group="resources",
+                also="watch change update", summary="Subscribe to resource updates"):
     params = (Param("uri", complete=Arg.RESOURCE),)
 
     def run(self, repl: Repl, a: Args) -> None:
@@ -162,7 +163,7 @@ class Subscribe(Command, name="/subscribe", alias="/sub", group="Resources", sum
         print(dim(f"Subscribed to {sanitize(a.text('uri'))}."))
 
 
-class Unsubscribe(Command, name="/unsubscribe", alias="/unsub", group="Resources",
+class Unsubscribe(Command, name="/unsubscribe", alias="/unsub", group="resources",
                   summary="Unsubscribe from resource updates"):
     params = (Param("uri", complete=Arg.RESOURCE),)
 
@@ -174,7 +175,7 @@ class Unsubscribe(Command, name="/unsubscribe", alias="/unsub", group="Resources
 # ── prompts ────────────────────────────────────────────────────────────
 
 
-class Prompts(_CachedList, name="/prompts", alias="/lp", group="Prompts", summary="List prompts"):
+class Prompts(_CachedList, name="/prompts", alias="/lp", group="prompts", summary="List prompts"):
     kind = "prompts"
     empty = "No prompts available."
 
@@ -210,7 +211,7 @@ def _string_args(args: dict[str, Any]) -> dict[str, str]:
 ARGUMENTS = Param("arguments", rest=True, optional=True, shown="[key=val ...]")
 
 
-class Prompt(Command, name="/prompt", alias="/p", group="Prompts", summary="Get a prompt (with optional arguments)"):
+class Prompt(Command, name="/prompt", alias="/p", group="prompts", summary="Get a prompt (with optional arguments)"):
     params = (Param("name", complete=Arg.PROMPT), ARGUMENTS)
 
     def run(self, repl: Repl, a: Args) -> None:
@@ -222,7 +223,7 @@ class Prompt(Command, name="/prompt", alias="/p", group="Prompts", summary="Get 
 # ── completion ─────────────────────────────────────────────────────────
 
 
-class Complete(Command, name="/complete", alias="/c", group="Server",
+class Complete(Command, name="/complete", alias="/c", group="prompts",
                summary="Ask the server to complete a prompt or resource-template argument"):
     notes = "Extra key=val pairs are sent as context.arguments (2025-06-18+)."
 
@@ -282,7 +283,7 @@ def _complete(repl: Repl, ref: dict[str, str], a: Args) -> None:
 # ── utilities ──────────────────────────────────────────────────────────
 
 
-class Ping(Command, name="/ping", group="Server", summary="Ping the server"):
+class Ping(Command, name="/ping", group="server", summary="Ping the server"):
     def run(self, repl: Repl, a: Args) -> None:
         repl.call("ping")
         print(dim("Pong."))
@@ -291,7 +292,8 @@ class Ping(Command, name="/ping", group="Server", summary="Ping the server"):
 LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 
 
-class LogLevel(Command, name="/loglevel", alias="/ll", group="Server", summary="Set the server log level"):
+class LogLevel(Command, name="/loglevel", alias="/ll", group="server",
+               also="logging verbose", summary="Set the server log level"):
     flags = (Flag("--rpc", "rpc"),)
     params = (Param("level", optional=True, complete=Arg.LEVEL),)
     own_usage = "bare, show the per-request level and the levels; else set the level"
@@ -315,7 +317,7 @@ class LogLevel(Command, name="/loglevel", alias="/ll", group="Server", summary="
         print(dim(f"Log level set to {sanitize(level)}."))
 
 
-class Roots(ViewCommand[JsonObject], name="/roots", group="Server", summary="Show or change the roots capability"):
+class Roots(ViewCommand[JsonObject], name="/roots", group="client", summary="Show or change the roots capability"):
     own_usage = "show roots"
 
     def provide(self, repl: Repl, a: Args) -> JsonObject:

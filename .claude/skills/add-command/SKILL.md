@@ -22,7 +22,7 @@ A mistake in the declaration is a `TypeError` at import that points here.
 2. **Declare it:**
 
    ```python
-   class Read(Command, name="/read", alias="/r", group="Resources",
+   class Read(Command, name="/read", alias="/r", group="resources",
               summary="Read a resource by URI"):
        params = (Param("uri", complete=Arg.RESOURCE),)
 
@@ -30,8 +30,10 @@ A mistake in the declaration is a `TypeError` at import that points here.
            repl.show(repl.session.read_resource(a.text("uri")))
    ```
 
-   - `group` is one of `GROUPS`; `summary` is the `/help` line (for a
-     subcommand, its line in the parent's usage).  `own_usage` describes
+   - `group` is a help topic from `topics.py`; `summary` is the line that
+     topic shows (for a subcommand, its line in the parent's usage).
+     `also="..."` holds other words people would search `/help` for,
+     never shown (decision 0027).  `own_usage` describes
      what a command with subcommands does by itself; `notes` adds lines.
    - **Subcommands** are classes with `parent=`: `class TasksGet(Command,
      parent=Tasks, name="get", summary=...)`.  Their words match in any

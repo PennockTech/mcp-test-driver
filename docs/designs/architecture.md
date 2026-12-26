@@ -12,7 +12,8 @@ src/mcp_test_driver/
   commands/      builtin /commands: base.py (Command, grammar, registry), one module per area
   completion.py  readline tab-completion, help keybindings, ReadlineModule Protocol
   lineinput.py   read_line(): input() that survives Ctrl-Z and fg
-  helptext.py    /help, per-command and per-tool help
+  helptext.py    /help: overview, topics, commands, tools, search
+  topics.py      the help topics commands are grouped in
   protocol.py    McpSession: receive loop, per-revision framing, MRTR, dispatch
   negotiate.py   era and revision selection; fallback to initialize, then HTTP+SSE
   versions.py    registry of spec revisions: methods, capabilities, features
