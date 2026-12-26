@@ -5,9 +5,13 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
+import signal
 import sys
+import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -61,6 +65,26 @@ class TestStdioTransport:
         msg = t.receive()
         assert msg["id"] == 1 and msg["result"]["protocolVersion"] == "2025-11-25"
         t.close()
+
+    @pytest.fixture
+    def sigint(self) -> Iterator[None]:
+        """Python's own handling of Ctrl-C, which is missing if the tests run in the background."""
+        old = signal.signal(signal.SIGINT, signal.default_int_handler)
+        yield
+        signal.signal(signal.SIGINT, old)
+
+    @pytest.mark.usefixtures("sigint")
+    def test_ctrl_c_ends_a_write_to_a_server_that_does_not_read(self) -> None:
+        t = StdioTransport(_python("import time; time.sleep(60)"), timeout=5)
+        t.trace = False
+        threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGINT)).start()
+        with pytest.raises(TransportError, match="/reconnect"):
+            t.send(_req(1, "x", {"pad": "p" * 2_000_000}))
+        with pytest.raises(TransportError, match="/reconnect"):
+            t.send(_req(2, "x", {}))  # it could only follow half a message
+        start = time.monotonic()
+        t.close()
+        assert time.monotonic() - start < 2
 
     def test_eof_raises_connection_closed(self) -> None:
         t = StdioTransport(_python("pass"), timeout=5)

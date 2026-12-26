@@ -31,6 +31,12 @@ and the time since connecting includes the time stopped.  It leaves out
 the URL's query and a stdio command's arguments, which may hold a
 credential.
 
+Ctrl-C cancels the request under way and gives the prompt back; a stdio
+server is told of the cancellation and goes on running.  At the prompt
+Ctrl-C ends the session.  If the server itself asks for something at the
+terminal, as `ssh` does for a password, a line says that it has the
+terminal; until it answers, Ctrl-C goes to the server.
+
 ## Results and variables
 
 Every response shown at the prompt is a numbered result, and a dim line
@@ -260,9 +266,6 @@ systems with:** use a client made for that, which may not drop events.
   Events wait meanwhile, up to the limits above, and are then shown at 20 a
   second.  Nothing is polled during a pause.  Any other character, Enter or Ctrl-C stops the watch, and the
   subscriptions stay.  `/event watch 30` stops by itself, paused or not.
-- Elsewhere Ctrl-C also reaches a stdio server, because the terminal sends it
-  to every program in the foreground.  A server that quits on it takes its
-  subscriptions along.
 - When a subscription ends, whoever ended it, the driver says why and
   gives the command that goes on from the last event, if the server gave
   a cursor.  It is not opened again by itself.

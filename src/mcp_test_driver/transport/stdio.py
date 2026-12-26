@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import select
+import signal
 import subprocess
 import threading
 import time
@@ -15,8 +16,8 @@ from collections import deque
 from collections.abc import Mapping
 from typing import IO, TYPE_CHECKING, Any
 
-from ..color import bold_err, dim, eprint, red
-from ..lineinput import leave_job_signals_to_main
+from ..color import bold_err, dim, eprint, red, yellow
+from ..lineinput import leave_job_signals_to_main, lend_terminal
 from ..messages import Payload, expand
 from ..sanitize import sanitize
 from .base import (
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 _STDERR_FLUSH_INTERVAL = 0.2
 # How many messages one poll() returns at most.
 _POLL_MESSAGES = 1000
+_STUCK = "Interrupted while the server was not reading its input; /reconnect starts it again"
 # How long to wait, after the server closes stdout, for its exit status.
 EOF_EXIT_GRACE = 1.0
 
@@ -63,6 +65,9 @@ class StdioTransport:
 
     Reads use select() on the raw stdout fd plus our own line buffer, so a
     timeout holds even if the server writes a partial line and stalls.
+
+    The server has a process group of its own, so that Ctrl-C interrupts our
+    wait and not the server (decision 0030).
     """
 
     kind: TransportKind = "stdio"
@@ -82,6 +87,7 @@ class StdioTransport:
         self._buf = bytearray()
         self._discarding = False
         self._eof_told = False
+        self._stuck = False  # a write was interrupted, so its rest may be missing
         self._ready: deque[Any] = deque()
         # Counts batches received, for diagnostics.
         self.batches_received = 0
@@ -96,6 +102,7 @@ class StdioTransport:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                process_group=0,
             )
         except FileNotFoundError:
             raise TransportError(f"Command not found: {self._command[0]}") from None
@@ -106,6 +113,7 @@ class StdioTransport:
         self._buf.clear()
         self._discarding = False
         self._eof_told = False
+        self._stuck = False
         self._ready.clear()
         if self._proc.stderr is not None:
             self._stderr_thread = threading.Thread(
@@ -153,6 +161,8 @@ class StdioTransport:
             return
         proc = self._proc
         self._proc = None
+        if self._stuck:
+            self._signal_group(proc, signal.SIGTERM)  # else closing its stdin could wait for ever
         if proc.stdin:
             try:
                 proc.stdin.close()
@@ -162,16 +172,26 @@ class StdioTransport:
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            proc.terminate()
+            self._signal_group(proc, signal.SIGTERM)
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                self._signal_group(proc, signal.SIGKILL)
                 proc.wait()
         if self._stderr_thread is not None:
             self._stderr_thread.join(timeout=1)
             self._stderr_thread = None
         self.flush_stderr()
+
+    @staticmethod
+    def _signal_group(proc: subprocess.Popen[bytes], sig: signal.Signals) -> None:
+        """Signal the server and what it started: a wrapper such as npx may not pass the signal on."""
+        if proc.poll() is None:  # else its number may be another's by now
+            try:
+                os.killpg(proc.pid, sig)
+                os.killpg(proc.pid, signal.SIGCONT)  # one that is stopped would not notice
+            except OSError:
+                pass
 
     def reconnect(self) -> None:
         eprint(bold_err("Restarting server process..."))
@@ -191,13 +211,7 @@ class StdioTransport:
         if proc is None or proc.stdin is None:
             raise TransportError("Not connected")
         trace_send(payload, show=self.trace)
-        try:
-            proc.stdin.write(_frame(payload))
-            proc.stdin.flush()
-        except BrokenPipeError:
-            raise ConnectionClosed("Server process has exited") from None
-        except OSError as e:
-            raise TransportError(f"Write error: {e}") from None
+        self._write(proc.stdin, _frame(payload))
 
     def send_bytes(self, data: bytes) -> None:
         """Write raw bytes plus a newline, for malformed-input testing."""
@@ -206,11 +220,22 @@ class StdioTransport:
             raise TransportError("Not connected")
         if self.trace:
             trace_info(f"raw write: {sanitize(data.decode('utf-8', errors='replace'))}")
+        self._write(proc.stdin, data.rstrip(b"\n") + b"\n")
+
+    def _write(self, pipe: IO[bytes], data: bytes) -> None:
+        if self._stuck:
+            raise TransportError(_STUCK)
         try:
-            proc.stdin.write(data.rstrip(b"\n") + b"\n")
-            proc.stdin.flush()
+            pipe.write(data)
+            pipe.flush()
         except BrokenPipeError:
             raise ConnectionClosed("Server process has exited") from None
+        except OSError as e:
+            raise TransportError(f"Write error: {e}") from None
+        except KeyboardInterrupt:
+            # The pipe is full, or the write would have been over at once.
+            self._stuck = True
+            raise TransportError(_STUCK) from None
 
     def flush_stderr(self) -> None:
         while True:
@@ -240,6 +265,62 @@ class StdioTransport:
                 raise ReceiveTimeout(f"Server did not respond within {timeout:g}s")
             looked = True
             self._fill(min(remaining, _STDERR_FLUSH_INTERVAL))
+            if timeout > 0:
+                deadline += self._lend_if_wanted()
+
+    # ── the terminal ───────────────────────────────────────────────────
+
+    def _stop_signal(self) -> int | None:
+        """What has stopped the server since we last asked, if anything has."""
+        proc = self._proc
+        if proc is None or proc.returncode is not None:
+            return None
+        try:
+            pid, status = os.waitpid(proc.pid, os.WNOHANG | os.WUNTRACED)
+        except ChildProcessError:
+            return None
+        if pid and os.WIFSTOPPED(status):
+            return os.WSTOPSIG(status)
+        if pid:  # it has ended, and only one wait is told so
+            proc.returncode = os.waitstatus_to_exitcode(status)
+        return None
+
+    def _lend_if_wanted(self) -> float:
+        """If the server was stopped for using the terminal, let it; how many seconds it took."""
+        proc = self._proc
+        if proc is None or self._stop_signal() not in (signal.SIGTTIN, signal.SIGTTOU):
+            return 0
+        start = time.monotonic()
+        eprint(yellow("The server wants to use the terminal, and has it until it sends something.  "
+                      "Ctrl-C goes to the server meanwhile."))
+        suspended = False
+
+        def given_back() -> bool:
+            nonlocal suspended
+            self.flush_stderr()
+            if select.select([self._fd()], [], [], _STDERR_FLUSH_INTERVAL)[0]:
+                return True
+            stopped = self._stop_signal()
+            if stopped in (signal.SIGTTIN, signal.SIGTTOU):
+                os.killpg(proc.pid, signal.SIGCONT)  # stopped just before it was lent
+            elif stopped is not None:
+                suspended = True
+            return suspended or proc.returncode is not None
+
+        lend_terminal(proc.pid, given_back)
+        if suspended:  # Ctrl-Z was meant for all of us
+            signal.raise_signal(signal.SIGTSTP)  # stops here until resumed
+            os.killpg(proc.pid, signal.SIGCONT)
+        elif self._ended_by_ctrl_c(proc):
+            raise KeyboardInterrupt  # as if we had it too, so that nothing starts the server again
+        return time.monotonic() - start
+
+    @staticmethod
+    def _ended_by_ctrl_c(proc: subprocess.Popen[bytes]) -> bool:
+        try:
+            return proc.wait(timeout=0.1) in (-signal.SIGINT, 128 + signal.SIGINT)
+        except subprocess.TimeoutExpired:
+            return False
 
     def poll(self) -> list[Any]:
         """What has arrived, up to a limit.  That the server has gone is raised once, after its last message."""

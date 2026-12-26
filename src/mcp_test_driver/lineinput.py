@@ -15,6 +15,10 @@ the terminal is not in readline's mode and the default actions are right.
 `keys()` is for a command that shows things live and takes single keys
 meanwhile.  Its terminal mode must not outlast it, a stop, or a prompt that
 opens in between because the server asks something.
+
+`lend_terminal()` is for a stdio server, which runs in a process group of its
+own so that Ctrl-C does not reach it.  One that reads the terminal itself, as
+ssh does for a password, is stopped by the kernel until it is lent.
 """
 
 from __future__ import annotations
@@ -145,10 +149,9 @@ _open_keys: Keys | None = None
 class Keys:
     """The terminal, giving each key as it is pressed and echoing none.  Made by keys()."""
 
-    def __init__(self, *, take_interrupt: bool) -> None:
+    def __init__(self) -> None:
         self._fd = sys.stdin.fileno()
         self._saved = termios.tcgetattr(self._fd)
-        self._take_interrupt = take_interrupt
         self._signals: list[signal.Signals] = []
         self._on = False
 
@@ -207,8 +210,6 @@ class Keys:
             lflag &= ~(termios.ICANON | termios.ECHO)
             cc = list(cc)
             cc[termios.VMIN], cc[termios.VTIME] = 1, 0
-            if self._take_interrupt:
-                cc[termios.VINTR] = bytes([os.fpathconf(self._fd, "PC_VDISABLE") & 0xFF])
         mode = [iflag, oflag, cflag, lflag, ispeed, ospeed, cc]
         while True:
             try:
@@ -220,17 +221,15 @@ class Keys:
 
 
 @contextmanager
-def keys(*, take_interrupt: bool) -> Generator[Keys | None]:
+def keys() -> Generator[Keys | None]:
     """Take single keys from the terminal for a while; None if standard input is not ours to read.
 
-    take_interrupt makes Ctrl-C a key like any other.  Otherwise the terminal turns it into a
-    signal for every process in the foreground, which includes a server we started.
-    """
+    Ctrl-C and Ctrl-Z are signals still, not keys."""
     global _open_keys
     if not (sys.stdin.isatty() and _in_foreground()):
         yield None
         return
-    k = Keys(take_interrupt=take_interrupt)
+    k = Keys()
     try:
         _open_keys = k
         k.start()
@@ -242,7 +241,7 @@ def keys(*, take_interrupt: bool) -> Generator[Keys | None]:
 
 @contextmanager
 def _no_keys() -> Generator[None]:
-    """A prompt while keys() is in use needs the terminal's own mode, and Ctrl-C as a signal."""
+    """A prompt while keys() is in use needs the terminal's own mode."""
     k = _open_keys
     if k is None:
         yield
@@ -252,3 +251,38 @@ def _no_keys() -> Generator[None]:
         yield
     finally:
         k.start()
+
+
+# ── a server that wants the terminal ───────────────────────────────────
+
+
+def lend_terminal(group: int, given_back: Callable[[], bool]) -> bool:
+    """Make a process group the terminal's foreground, and continue it, until given_back().
+
+    False if there is no terminal to lend."""
+    try:
+        tty = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return False
+    try:
+        with _no_keys():
+            _wait_for_foreground()
+            mode = termios.tcgetattr(tty)
+            os.tcsetpgrp(tty, group)
+            try:
+                os.killpg(group, signal.SIGCONT)
+                while not given_back():
+                    pass
+            finally:
+                # From the background these calls stop us, unless the signal for it is blocked.
+                old = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+                try:
+                    os.tcsetpgrp(tty, os.getpgrp())
+                    termios.tcsetattr(tty, termios.TCSANOW, mode)  # it may have died with the echo off
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, old)
+    except (OSError, termios.error):
+        return False
+    finally:
+        os.close(tty)
+    return True
