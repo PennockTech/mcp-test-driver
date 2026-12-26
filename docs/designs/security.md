@@ -31,11 +31,12 @@ Assume the server is hostile.  Tests for these defences are in
 ## Displaying server text
 
 - `sanitize()` strips ANSI and OSC sequences, control characters
-  (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F, 0x7F, 0x9B) and bidirectional
+  (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F, 0x7F-0x9F) and bidirectional
   overrides and isolates (U+202A-202E, U+2066-2069).  Newlines and tabs
-  stay.
+  stay.  The range 0x80-0x9F is C1, whose members are one-character
+  forms of ESC sequences: U+009D starts an OSC just as `ESC ]` does.
 - `safe_json()` sanitizes *after* encoding: with `ensure_ascii=False`,
-  `json.dumps` passes 0x9B and bidi characters through.
+  `json.dumps` passes C1 controls and bidi characters through.
 - `render.py` shows unknown fields rather than dropping them, all through
   those two functions.  Binary content is summarised by type and size.
 - Tool names: sanitized, spaces to underscores, leading `/` stripped,

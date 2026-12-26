@@ -12,9 +12,10 @@ import json
 import re
 from typing import Any
 
-# C0 controls other than tab/newline/CR, DEL, and the 8-bit CSI (0x9B), which
-# some terminals honour as an escape introducer.
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x9b]")
+# C0 controls other than tab/newline/CR, DEL, and all of C1 (0x80-0x9F).  Each
+# C1 control is a one-character form of ESC plus a letter, and some terminals
+# honour them even in UTF-8: 0x9B is CSI, 0x9D is OSC, 0x90 is DCS.
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b.")
 # Bidirectional overrides and isolates can make displayed text read
 # differently from what it is ("Trojan Source", CVE-2021-42574).
@@ -37,7 +38,7 @@ def safe_json(obj: Any, *, indent: int | None = 2) -> str:
     """Pretty JSON for display.
 
     json.dumps escapes C0 controls inside strings, but with
-    ensure_ascii=False it passes through 0x9B and bidi overrides, so the
+    ensure_ascii=False it passes through C1 controls and bidi overrides, so the
     output is sanitized as well.
     """
     try:
