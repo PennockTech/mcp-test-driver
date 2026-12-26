@@ -8,6 +8,11 @@ before the response.  In 2025-03-26 to 2025-11-25 a GET opens a listening
 stream for unsolicited server messages, and broken streams resume with
 Last-Event-ID; 2026-07-28 drops both.
 
+A request may be marked open-ended (`open_ended`): its stream carries
+notifications until one side ends it, so silence is no fault, its missing
+response is not waited for, and it is dropped only by itself, never along
+with the streams of other requests.
+
 Every open SSE stream gets a reader thread that only parses and queues; the
 main thread takes items off the queue, so it alone prints, and receive()
 honours its timeout however many streams are open.
@@ -65,6 +70,10 @@ from .sse import SseEvent, SseLimitExceeded, SseParser, iter_events
 # looks like our sentinel, is sent base64-encoded.
 _HEADER_SAFE = re.compile(r"[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?")
 _B64_PREFIX = "=?base64?"
+# The parameter each method repeats in Mcp-Name.  The events/* ones are the Events extension's.
+_NAME_PARAM = {"tools/call": "name", "prompts/get": "name", "resources/read": "uri",
+               "events/poll": "name", "events/stream": "name",
+               "events/subscribe": "name", "events/unsubscribe": "name"}
 # Limits on Last-Event-ID resumption, so a flapping server can't loop us.
 _MAX_RESUMES = 5
 _MAX_RETRY_WAIT = 30.0
@@ -95,6 +104,14 @@ def _iter_lines(resp: Any) -> Iterator[bytes]:
         yield buf
 
 
+@dataclass(frozen=True)
+class _OpenEnd:
+    """In the inbox, after the last message of an open-ended request whose stream has ended."""
+
+    request_id: Any
+    why: str
+
+
 @dataclass(eq=False)
 class Stream:
     resp: Any  # urllib3 BaseHTTPResponse
@@ -106,6 +123,7 @@ class Stream:
     abandoned: bool = False
     resumes: int = 0
     events: int = 0
+    open_ended: bool = False
     done: threading.Event = field(default_factory=threading.Event)
 
 
@@ -139,6 +157,10 @@ class HttpTransport:
         # A request stream that ended unanswered, cannot be resumed, and is
         # reported once no open stream still owes a response (_owed).
         self._unanswered: str | None = None
+        # IDs of open-ended requests.  The session adds one before sending it, and is told
+        # through on_open_end(id, why), on the main thread, if its stream ends without a response.
+        self.open_ended: set[Any] = set()
+        self.on_open_end: Callable[[Any, str], None] | None = None
         self.batches_received = 0
         self.resumptions = 0
         self.primed_streams = 0
@@ -192,8 +214,8 @@ class HttpTransport:
             if isinstance(method, str):
                 h["Mcp-Method"] = method
                 params = payload.get("params")
-                if isinstance(params, dict) and method in ("tools/call", "prompts/get", "resources/read"):
-                    target = params.get("uri" if method == "resources/read" else "name")
+                if isinstance(params, dict) and method in _NAME_PARAM:
+                    target = params.get(_NAME_PARAM[method])
                     if isinstance(target, str):
                         h["Mcp-Name"] = encode_header_value(target)
         for k, v in (extra or {}).items():
@@ -227,6 +249,39 @@ class HttpTransport:
         except urllib3.exceptions.HTTPError as e:
             raise TransportError(f"HTTP error: {e}") from None
 
+    def _request_open_ended(self, headers: dict[str, str], body: bytes) -> Any:
+        """POST a request whose reply has no time limit once it has started.
+
+        One read timeout covers both the wait for the headers and every
+        read after them.  The first still needs a limit, so the POST runs
+        without one on its own thread and the limit is on waiting for it."""
+        box: queue.Queue[Any] = queue.Queue()
+        given_up = threading.Event()
+
+        def post() -> None:
+            leave_job_signals_to_main()
+            try:
+                got = self._request("POST", headers, body, url=self.post_url(), read_timeout=None)
+            except Exception as e:
+                got = e
+            box.put(got)
+            if given_up.is_set() and not isinstance(got, Exception):
+                got.close()
+
+        threading.Thread(target=post, daemon=True).start()
+        try:
+            got = box.get(timeout=self.timeout)
+        except (queue.Empty, KeyboardInterrupt) as e:
+            given_up.set()
+            if not box.empty() and not isinstance(late := box.get(), Exception):
+                late.close()  # it came just as we gave up
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            raise ReceiveTimeout(f"Server sent nothing for {self.timeout:g}s") from None
+        if isinstance(got, Exception):
+            raise got
+        return got
+
     def post_url(self) -> str:
         return self.url
 
@@ -259,7 +314,11 @@ class HttpTransport:
             request_id = payload.get("id")
 
         def post() -> None:
-            resp = self._request("POST", self._post_headers(payload, headers), body, url=self.post_url())
+            hdrs = self._post_headers(payload, headers)
+            if self._is_open_ended(request_id):
+                resp = self._request_open_ended(hdrs, body)
+            else:
+                resp = self._request("POST", hdrs, body, url=self.post_url())
             self._handle_response(resp, origin, request_id)
 
         self._authorized(1, post)
@@ -299,6 +358,8 @@ class HttpTransport:
                     f"Unexpected Content-Type {sanitize(ctype)!r} "
                     f"(status {resp.status}): {sanitize(repr(data[:200]))}"
                 )
+            if not keep_open and self._is_open_ended(request_id):
+                self._over(request_id, "the server answered without opening a stream")
         finally:
             if not keep_open:
                 resp.release_conn()
@@ -355,7 +416,9 @@ class HttpTransport:
 
     def _start_stream(self, resp: Any, origin: str, request_id: Any, *, parser: SseParser | None = None,
                       resumes: int = 0) -> Stream:
-        s = Stream(resp, parser or SseParser(MAX_RESPONSE_BYTES), origin, request_id, resumes=resumes)
+        open_ended = self._is_open_ended(request_id)
+        s = Stream(resp, parser or SseParser(MAX_RESPONSE_BYTES, per_event=open_ended), origin, request_id,
+                   resumes=resumes, open_ended=open_ended)
         self._streams.add(s)
         threading.Thread(target=self._read_stream, args=(s,), daemon=True).start()
         return s
@@ -393,6 +456,11 @@ class HttpTransport:
             if not s.abandoned:
                 self._q.put(("broken", s, e))
         finally:
+            if s.abandoned:
+                try:
+                    s.resp.close()  # hang up, which tells the server; the pool would keep the connection open
+                except Exception:
+                    pass
             s.done.set()
             self._q.put(("end", s, None))
 
@@ -417,6 +485,9 @@ class HttpTransport:
             if self._can_resume(s):
                 self._resume(s)
                 return
+            if s.open_ended:
+                self._over(s.request_id, f"its stream broke: {error}" if error else "the server closed its stream")
+                return
             if error is not None:
                 raise ConnectionClosed(f"Response stream for {s.origin} broke: {error}") from None
             self._unanswered = s.origin
@@ -428,7 +499,7 @@ class HttpTransport:
         it, never on the GET stream; so once no open stream owes one, a
         dead request stream's answer can never arrive, and waiting out the
         timeout would only delay saying so."""
-        return any(s.request_id is not None and not s.answered for s in self._streams)
+        return any(s.request_id is not None and not s.answered and not s.open_ended for s in self._streams)
 
     def _take_unanswered(self) -> NoPendingMessages | None:
         if self._unanswered is None or self._owed():
@@ -472,6 +543,9 @@ class HttpTransport:
             eprint(red(sanitize(item)))
         elif kind == "error":
             self._streams.discard(s)
+            if s.open_ended:
+                self._over(s.request_id, str(item))
+                return
             raise item
         elif kind == "broken":
             s.done.set()
@@ -480,10 +554,28 @@ class HttpTransport:
             if s in self._streams:
                 self._stream_ended(s, None)
 
+    def _is_open_ended(self, request_id: Any) -> bool:
+        # A user may send any JSON as an ID, a list included, to see what the server does.
+        return isinstance(request_id, (int, str)) and request_id in self.open_ended
+
+    def _over(self, request_id: Any, why: str) -> None:
+        """An open-ended request has ended without a response."""
+        self.open_ended.discard(request_id)
+        # Told in turn, once the messages that came before it have been handled.
+        self._inbox.append(_OpenEnd(request_id, why))
+
+    def _tell_open_ends(self) -> None:
+        """Say which open-ended requests are over, for those at the front of the inbox."""
+        while self._inbox and isinstance(end := self._inbox[0], _OpenEnd):
+            self._inbox.popleft()
+            if self.on_open_end is not None:
+                self.on_open_end(end.request_id, end.why)
+
     def receive(self, timeout: float | None = None) -> Any:
         wait = self.timeout if timeout is None else timeout
         deadline = time.monotonic() + wait
         while True:
+            self._tell_open_ends()
             if self._inbox:
                 return self._inbox.popleft()
             if (dead := self._take_unanswered()) is not None:
@@ -509,14 +601,23 @@ class HttpTransport:
                 eprint(red(f"Stream error: {e}"))
         if (dead := self._take_unanswered()) is not None:
             eprint(red(f"Stream error: {dead}"))
-        out = list(self._inbox)
-        self._inbox.clear()
+        self._tell_open_ends()
+        out: list[Any] = []
+        while self._inbox and not isinstance(self._inbox[0], _OpenEnd):
+            out.append(self._inbox.popleft())
         return out
 
     def abandon_streams(self) -> None:
-        """Drop open POST response streams (after Ctrl-C, a timeout, or close)."""
+        """Drop open POST response streams (after Ctrl-C or a timeout), but not open-ended ones."""
         for s in list(self._streams):
-            if s is not self._get_stream:
+            if s is not self._get_stream and not s.open_ended:
+                self._abandon(s)
+
+    def abandon_request(self, request_id: Any) -> None:
+        """Drop one open-ended request's stream; from 2026-07-28 that is how it is cancelled."""
+        self.open_ended.discard(request_id)
+        for s in list(self._streams):
+            if s.open_ended and s.request_id == request_id:
                 self._abandon(s)
 
     def _abandon(self, s: Stream) -> None:
@@ -525,8 +626,9 @@ class HttpTransport:
         shutdown = getattr(s.resp, "shutdown", None)
         try:
             if shutdown is not None:
-                shutdown()
-            s.resp.release_conn()
+                shutdown()  # wakes the reader thread, which then closes it
+            else:
+                s.resp.release_conn()
         except Exception:
             pass
 
@@ -570,6 +672,7 @@ class HttpTransport:
         for s in list(self._streams):
             self._abandon(s)
         self._get_stream = None
+        self.open_ended.clear()
         # Per spec (2025-03-26 to 2025-11-25), DELETE ends the session.
         if self._session_id and self.wire.sessions:
             try:

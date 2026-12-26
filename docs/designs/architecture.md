@@ -15,6 +15,7 @@ src/mcp_test_driver/
   helptext.py    /help: overview, topics, commands, tools, search
   topics.py      the help topics commands are grouped in
   protocol.py    McpSession: receive loop, per-revision framing, MRTR, dispatch
+  subscriptions.py  subscriptions/listen requests, for /listen and /resource subscribe
   negotiate.py   era and revision selection; fallback to initialize, then HTTP+SSE
   versions.py    registry of spec revisions: methods, capabilities, features
   messages.py    JSON-RPC message shapes; classify() and batch expansion
@@ -71,6 +72,21 @@ site/            GitHub Pages: the OAuth client metadata document
 Request IDs are monotonic across reconnects and skip IDs the user chose
 in `/raw`.  IDs of requests abandoned by Ctrl-C or a timeout are kept, so
 late replies are dropped quietly.
+
+### Requests that stay open
+
+`subscriptions/listen` is answered only when it ends, and carries
+notifications until then.  An `OpenRequest` (`protocol.py`) stands for
+one: `open_request()` sends it, the receive loop routes its notifications
+to it by the ID in `_meta`, and `stop_request()` ends it.  However it ends
+(a response, the server's `notifications/cancelled`, a closed stream, a
+lost connection, `/reconnect`), its `on_end()` runs, so no subscription
+ends silently.
+
+Over HTTP each has a stream of its own, which the transport treats
+differently (`HttpTransport.open_ended`): silence is not a timeout, the
+size limit is per event, a dead stream of another request does not wait
+for it, and Ctrl-C or a timeout elsewhere leaves it open.
 
 One handler serves both eras: handshake-era server requests and the
 `inputRequests` of a 2026-07-28 `InputRequiredResult` (MRTR) go through

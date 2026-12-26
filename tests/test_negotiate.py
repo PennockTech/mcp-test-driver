@@ -17,7 +17,7 @@ from mcp_test_driver.protocol import META_PROTOCOL_VERSION, McpSession
 from mcp_test_driver.repl import Repl
 from mcp_test_driver.transport import HttpTransport, StdioTransport
 from mcp_test_driver.transport.params import analyse, param_headers
-from tests.conftest import SAMPLE_TOOLS, read_log
+from tests.conftest import SAMPLE_TOOLS, read_log, wait_until
 from tests.test_interactive import Scripted
 
 STATELESS = {"mode": "stateless", "versions": ["2026-07-28"], "tools": SAMPLE_TOOLS}
@@ -166,13 +166,13 @@ class TestListen:
         r.handle_line("/listen 0.5 tools")
         assert "acknowledged" in capsys.readouterr().out
         assert "tools" in r.cache.stale
+        t.close()  # so the server has read everything
         log = read_log(log_path)
         listen = [m for m in log if m.get("method") == "subscriptions/listen"][0]
         assert listen["params"]["notifications"] == {"toolsListChanged": True}
         cancels = [m for m in log if m.get("method") == "notifications/cancelled"]
         assert cancels[0]["params"]["requestId"] == listen["id"]
         assert "subscription-not-acknowledged" not in _codes(s)
-        t.close()
 
     def test_stateless_http(self, fake_http, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ANN001
         event = {"jsonrpc": "2.0", "method": "notifications/prompts/list_changed"}
@@ -184,7 +184,9 @@ class TestListen:
         r = Repl(s)
         r.handle_line("/listen 1 prompts")
         assert "prompts" in r.cache.stale
-        assert srv.cancelled
+        # Over HTTP closing the stream is the cancellation; a message is neither required nor expected.
+        assert wait_until(lambda: srv.hung_up)
+        assert not srv.headers_for("notifications/cancelled")
         t.close()
 
     def test_get_stream_opened_after_initialize(self, fake_http) -> None:  # noqa: ANN001

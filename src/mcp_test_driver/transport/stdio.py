@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 # While blocked waiting for stdout we wake this often to show stderr lines,
 # so they appear promptly but are printed by the main thread only.
 _STDERR_FLUSH_INTERVAL = 0.2
+# How many messages one poll() returns at most.
+_POLL_MESSAGES = 1000
 # How long to wait, after the server closes stdout, for its exit status.
 EOF_EXIT_GRACE = 1.0
 
@@ -79,6 +81,7 @@ class StdioTransport:
         self._stderr_q: queue.Queue[str] = queue.Queue()
         self._buf = bytearray()
         self._discarding = False
+        self._eof_told = False
         self._ready: deque[Any] = deque()
         # Counts batches received, for diagnostics.
         self.batches_received = 0
@@ -102,6 +105,7 @@ class StdioTransport:
             raise TransportError(f"Cannot start {self._command[0]}: {e}") from None
         self._buf.clear()
         self._discarding = False
+        self._eof_told = False
         self._ready.clear()
         if self._proc.stderr is not None:
             self._stderr_thread = threading.Thread(
@@ -222,6 +226,7 @@ class StdioTransport:
         if timeout is None:
             timeout = self.timeout
         deadline = time.monotonic() + timeout
+        looked = False  # even with no time to wait, take what is there already
         while True:
             if self._ready:
                 return self._ready.popleft()
@@ -231,17 +236,25 @@ class StdioTransport:
                 continue
             self.flush_stderr()
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if remaining <= 0 and looked:
                 raise ReceiveTimeout(f"Server did not respond within {timeout:g}s")
+            looked = True
             self._fill(min(remaining, _STDERR_FLUSH_INTERVAL))
 
     def poll(self) -> list[Any]:
+        """What has arrived, up to a limit.  That the server has gone is raised once, after its last message."""
         out: list[Any] = []
-        while True:
+        while not self._eof_told and len(out) < _POLL_MESSAGES:
             try:
                 out.append(self.receive(timeout=0))
             except ReceiveTimeout:
-                return out
+                break
+            except ConnectionClosed:
+                if out:
+                    break
+                self._eof_told = True
+                raise
+        return out
 
     def _fd(self) -> int:
         proc = self._proc

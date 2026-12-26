@@ -37,7 +37,9 @@ def run_actions(server: FakeMcp, gen) -> None:  # noqa: ANN001
             sys.stdout.flush()
         elif action == "sleep":
             time.sleep(arg)
-        elif action == "hold":
+        elif action == "publish":
+            write(arg[1])
+        elif action in ("hold", "drop"):
             pass  # the subscription closes when notifications/cancelled arrives
         elif action == "exit":
             sys.stdout.flush()

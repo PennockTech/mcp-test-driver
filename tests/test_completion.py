@@ -267,7 +267,10 @@ class TestMakeCompleter:
     def test_resource_save_uris(self) -> None:
         res = [{"uri": "file:///x"}, {"uri": "file:///y"}]
         state = CompletionState.from_tools(SAMPLE_TOOLS, resources=res)
-        assert _complete(state, "/resource ") == ["list", "save"]
+        assert _complete(state, "/resource ") == ["list", "save", "subscribe", "unsubscribe"]
+        assert _complete(state, "/resource unsubscribe file:///x") == ["file:///x"]
+        assert _complete(state, "/sub ") == ["file:///x", "file:///y"]  # an old name, not offered but still helped
+        assert _complete(state, "/sub") == []
         assert _complete(state, "/resource save -f file:///x") == ["file:///x"]
         assert _complete(state, "/resource save ") == ["file:///x", "file:///y"]
 

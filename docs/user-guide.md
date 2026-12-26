@@ -18,6 +18,13 @@ Lists the server does not advertise are still fetched on demand, with a
 note.  Capability changes you make at the prompt reach a handshake-era
 server after `/reconnect`.
 
+`/resource subscribe <uri>` asks to be told when a resource changes,
+until `/resource unsubscribe <uri>`; on a 2026-07-28 server it holds a
+`subscriptions/listen` request open for that.  Each update is shown
+before the next prompt, or live while `/listen` runs.  If the server ends
+the subscription, or the connection goes, the driver says so.  The
+subscription is not opened again by itself.
+
 After Ctrl-Z and `fg`, a line above the prompt says which session this
 is.  It shows what was known before the stop, without asking the server,
 and the time since connecting includes the time stopped.  It leaves out

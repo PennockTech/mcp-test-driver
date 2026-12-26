@@ -35,6 +35,8 @@ Extra scenario keys:
     oauth            run a fake authorization server (see auth_server.py) and
                      require its tokens on the MCP endpoint
     tls              {"certfile": ..., "keyfile": ...}: serve https
+    silent_streams   send no keepalives on a subscription stream, so the
+                     server never learns that the client closed it
     host             the name to put in origin/url (default 127.0.0.1); the
                      server still listens on 127.0.0.1, so a made-up name is
                      reachable only through the fake proxy (proxy_server.py)
@@ -63,7 +65,10 @@ class FakeHttpServer:
         # (method, path, headers, body) for every HTTP request received.
         self.requests: list[tuple[str, str, dict[str, str], Any]] = []
         self.lock = threading.Lock()
-        self.cancelled: dict[Any, threading.Event] = {}
+        # What to do on each held subscription stream: ("send", message) or ("end", None).
+        self.held: dict[Any, queue.Queue[tuple[str, Any]]] = {}
+        # The subscriptions whose stream the client closed.
+        self.hung_up: set[Any] = set()
         self.parked: dict[str, Any] = {}
         self.event_counts: dict[str, int] = {}
         self.streams_opened = 0
@@ -172,8 +177,35 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
                 elif action == "await":
                     to_send = server.responses.get(timeout=10)
                 elif action == "hold":
-                    if server.cancelled.setdefault(arg, threading.Event()).wait(timeout=30):
-                        self._event(server.mcp.listen_closed(arg), key)
+                    self._hold(arg, key)
+                elif action == "publish":
+                    server.held.setdefault(arg[0], queue.Queue()).put(("send", arg[1]))
+                elif action == "drop":
+                    server.held.setdefault(arg, queue.Queue()).put(("end", None))
+
+        def _hold(self, sub: Any, key: str) -> None:
+            todo = server.held.setdefault(sub, queue.Queue())
+            while not server.stopping.is_set():
+                try:
+                    what, msg = todo.get(timeout=0.05)
+                except queue.Empty:
+                    if s.get("silent_streams"):
+                        continue
+                    try:
+                        self.wfile.write(b": keepalive\n\n")  # the only way to learn that the client has gone
+                        self.wfile.flush()
+                    except OSError:
+                        server.hung_up.add(sub)
+                        server.mcp.subscriptions.pop(sub, None)
+                        return
+                    continue
+                if what == "end":
+                    return
+                try:
+                    self._event(msg, key)
+                except OSError:
+                    server.hung_up.add(sub)
+                    return
 
         def _unauthorized(self, body: Any = None) -> bool:
             if server.auth is not None:
@@ -379,9 +411,6 @@ def _make_handler(server: FakeHttpServer) -> type[BaseHTTPRequestHandler]:
                 self._send(400, json.dumps({"jsonrpc": "2.0", "error": {"code": -32600, "message": "missing session"}}).encode())
                 return
 
-            if method == "notifications/cancelled":
-                rid = (msg.get("params") or {}).get("requestId")
-                server.cancelled.setdefault(rid, threading.Event()).set()
             if isinstance(msg, dict) and "method" not in msg and ("result" in msg or "error" in msg):
                 server.mcp.log(msg)
                 server.responses.put(msg)

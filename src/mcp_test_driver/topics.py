@@ -81,7 +81,7 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
     ),
     Topic("resources", "Read, save and watch resources; also skills and apps.",
           see=("prompts", "results"),
-          lead=("/resource", "/read", "/templates", "/subscribe", "/unsubscribe"), also="file uri watch"),
+          lead=("/resource", "/read", "/templates"), also="file uri watch"),
     Topic("prompts", "List and fetch the server's prompts; complete arguments.",
           see=("calling", "resources"), lead=("/prompts", "/prompt")),
     Topic("server", "See what the server is and offers; ping it, listen to it.",

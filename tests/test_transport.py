@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from mcp_test_driver.protocol import McpSession
 from mcp_test_driver.transport import (
     ConnectionClosed,
     HttpStatusError,
@@ -24,6 +25,7 @@ from mcp_test_driver.transport import (
 )
 from mcp_test_driver.transport.sse import SseParser, iter_events
 from mcp_test_driver.transport.stdio import _frame
+from tests.conftest import wait_until
 
 
 def _req(i: int, method: str = "ping", params: dict | None = None) -> dict[str, Any]:
@@ -124,6 +126,39 @@ class TestStdioTransport:
         t = StdioTransport(_python("import time; time.sleep(30)"), timeout=5)
         t.trace = False
         assert t.poll() == []
+        t.close()
+
+    def test_poll_reads_what_came_while_idle_and_says_once_that_the_server_went(self) -> None:
+        t = StdioTransport(_python("print('{\"jsonrpc\":\"2.0\",\"method\":\"n\"}', flush=True); input()"), timeout=5)
+        t.trace = False
+        got: list[Any] = []
+        wait_until(lambda: bool(got) or bool(got.extend(t.poll())), 5)
+        assert [m["method"] for m in got] == ["n"]
+        t.send({"jsonrpc": "2.0", "method": "bye"})
+
+        def gone() -> bool:
+            try:
+                return t.poll() != []
+            except ConnectionClosed:
+                return True
+
+        wait_until(gone, 5)
+        assert t.poll() == []
+        with pytest.raises(ConnectionClosed):
+            t.receive()
+        t.close()
+
+    def test_a_server_that_never_pauses_does_not_keep_the_prompt(self, capsys: pytest.CaptureFixture[str],
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("mcp_test_driver.protocol._PUMP_SECS", 0.3)
+        code = "line = '{\"jsonrpc\":\"2.0\",\"method\":\"n\"}\\n' * 1000\nwhile True: print(line, end='', flush=True)"
+        t = StdioTransport(_python(code), timeout=5)
+        t.trace = False
+        t.receive()
+        start = time.monotonic()
+        McpSession(t).pump()
+        assert time.monotonic() - start < 5
+        assert "Messages kept coming for 0.3s" in capsys.readouterr().err
         t.close()
 
     def test_stderr_is_sanitized_and_printed_by_caller(self, capsys: pytest.CaptureFixture[str]) -> None:

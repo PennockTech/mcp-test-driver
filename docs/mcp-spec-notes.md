@@ -108,6 +108,18 @@ and the two transport pages:
   - Opens an optional listening stream for unsolicited server messages.
   - The server returns `405` if it doesn't support one.
   - Removed in 2026-07-28 in favour of `subscriptions/listen`.
+- **`subscriptions/listen`** (2026-07-28):
+  - A request that stays open; a client may hold several.  Every
+    notification on it names the request's ID in `_meta`
+    (`io.modelcontextprotocol/subscriptionId`), and the first must be
+    `notifications/subscriptions/acknowledged` with the part of the filter
+    the server will honour.
+  - `resourceSubscriptions`, a list of URIs, replaced
+    `resources/subscribe`.
+  - The client ends it by closing its stream over HTTP, where no
+    `notifications/cancelled` is expected, and by sending that
+    notification on stdio.  The server ends it with a response, or on
+    stdio with `notifications/cancelled`.
 - **Sessions** (2025-03-26 to 2025-11-25):
   - The server may assign `Mcp-Session-Id` on the response that carries
     the `InitializeResult`.

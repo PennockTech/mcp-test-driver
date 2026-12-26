@@ -150,7 +150,7 @@ class Transport(Protocol):
         ...
 
     def poll(self) -> list[Any]:
-        """Messages that have already arrived, without blocking."""
+        """Messages that have already arrived, without blocking; call it again until there are none."""
         ...
 
     @property
