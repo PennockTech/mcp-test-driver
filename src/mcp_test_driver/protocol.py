@@ -31,8 +31,10 @@ from .messages import JsonObject, JsonValue, Kind, as_obj, classify
 from .negotiate import ConnectOptions
 from .sanitize import safe_json, sanitize
 from .transport import (
+    ConnectionClosed,
     HttpStatusError,
     HttpTransport,
+    NoPendingMessages,
     ReceiveTimeout,
     StdioTransport,
     Transport,
@@ -124,6 +126,37 @@ class ServerState:
 NotificationListener = Callable[[JsonObject], None]
 
 
+class OpenRequest:
+    """A request that stays open: its notifications arrive until one side ends it.
+
+    subscriptions/listen and the Events extension's events/stream work this
+    way.  Every notification names the request in `_meta` (subscriptionId),
+    and a response, if one ever comes, means the server has closed it.
+    Subclass it to handle the notifications; the session calls every method
+    here on the main thread, so they may print."""
+
+    def __init__(self, method: str, params: JsonObject) -> None:
+        self.method = method
+        self.params = params
+        self.id: int | str | None = None  # set when it is sent
+        # The server said the subscription is in effect.
+        self.confirmed = False
+        # Why it is over, once it is, and the response that said so, if there was one.
+        self.ended: str | None = None
+        self.response: JsonObject | None = None
+
+    @property
+    def error(self) -> McpError | None:
+        return error_from(self.response) if self.response is not None else None
+
+    def on_notification(self, msg: JsonObject) -> bool:
+        """Take a notification of this request's; True keeps it from being shown as any other is."""
+        return False
+
+    def on_end(self) -> None:
+        """It ended, other than by our own stop() (see `ended`)."""
+
+
 def completion_params(ref: JsonObject, argument_name: str, argument_value: str,
                       context: dict[str, str] | None = None) -> JsonObject:
     """The params of completion/complete."""
@@ -156,6 +189,8 @@ class McpSession:
         self.handler_registry = HandlerRegistry()
         self.handler_registry.register("ping", PingHandler())
         self.notification_listeners: list[NotificationListener] = [print_notification]
+        # Requests that stay open, by ID; see open_request().
+        self.open_requests: dict[int | str, OpenRequest] = {}
         # Sticky user overrides from /meta.
         self.meta_overrides: JsonObject = {}
         # Stateless era: per-request log level (replaces logging/setLevel).
@@ -370,7 +405,7 @@ class McpSession:
 
     def wait_for(self, req_id: Any, *, timeout: float | None = None) -> JsonObject:
         while True:
-            msg = self.transport.receive(timeout)
+            msg = self.receive(timeout)
             if (
                 classify(msg) == Kind.RESPONSE
                 and isinstance(msg, dict)
@@ -380,10 +415,126 @@ class McpSession:
                 return msg
             self.handle_incoming(msg)
 
+    def receive(self, timeout: float | None = None) -> JsonValue:
+        """The transport's next message; if the connection is gone, so are the open requests."""
+        try:
+            return self.transport.receive(timeout)
+        except ConnectionClosed as e:
+            self._connection_lost(e)
+            raise
+
+    # ── requests that stay open ────────────────────────────────────────
+
+    def open_request(self, r: OpenRequest, *, headers: dict[str, str] | None = None, wait: float = 0) -> None:
+        """Send a request that stays open; wait up to `wait` seconds for it to be confirmed or to end."""
+        self._note_method(r.method)
+        req = self.build_request(r.method, r.params)
+        req_id = r.id = req["id"]
+        self.open_requests[req_id] = r
+        if isinstance(self.transport, HttpTransport):
+            self.transport.open_ended.add(req_id)
+            self.transport.on_open_end = self._stream_ended
+        try:
+            self.transport.send(req, headers=headers)
+        except HttpStatusError as e:
+            found = self._response_in(e.messages, req_id)
+            if found is None:
+                self._forget(r)
+                raise
+            self._ended(r, "the server refused it", found)
+        except KeyboardInterrupt:
+            self._forget(r)
+            raise RequestCancelled(f"Request {req_id} cancelled") from None
+        except Exception:
+            self._forget(r)
+            raise
+        try:
+            self.serve_until(lambda: r.confirmed or r.ended is not None, wait)
+        except KeyboardInterrupt:
+            self.stop_request(r, "interrupted by user")
+            eprint(yellow(f"Cancelled request {req_id} (interrupted by user)."))
+            raise RequestCancelled(f"Request {req_id} cancelled") from None
+
+    def serve_until(self, done: Callable[[], bool], secs: float) -> None:
+        """Handle whatever arrives until `done()` or the time is up."""
+        deadline = time.monotonic() + secs
+        while not done() and (remaining := deadline - time.monotonic()) > 0:
+            try:
+                msg = self.receive(timeout=min(remaining, 1.0))
+            except ReceiveTimeout:
+                continue
+            except NoPendingMessages:
+                time.sleep(min(remaining, 0.2))
+                continue
+            self.handle_incoming(msg)
+
+    def stop_request(self, r: OpenRequest, reason: str) -> None:
+        """End an open request ourselves, leaving every other request alone."""
+        if r.id is None or r.ended is not None:
+            return
+        self._forget(r)
+        r.ended = reason
+        if isinstance(self.transport, HttpTransport):
+            self.transport.abandon_request(r.id)
+            if self.transport.kind == "http" and self.state.era == "stateless":
+                return  # closing the stream is the cancellation; no message is expected
+        self._abandoned.add(r.id)
+        self.notify("notifications/cancelled", {"requestId": r.id, "reason": reason})
+
+    def _forget(self, r: OpenRequest) -> None:
+        if r.id is not None:
+            self.open_requests.pop(r.id, None)
+            if isinstance(self.transport, HttpTransport):
+                self.transport.open_ended.discard(r.id)
+
+    def _ended(self, r: OpenRequest, why: str, resp: JsonObject | None = None) -> None:
+        self._forget(r)
+        r.ended, r.response = why, resp
+        r.on_end()
+
+    def _stream_ended(self, req_id: Any, why: str) -> None:
+        if (r := self.open_requests.get(req_id)) is not None:
+            self._ended(r, why)
+
+    def _connection_lost(self, e: ConnectionClosed) -> None:
+        # Over HTTP this is one request's stream, and open requests hear of their own.
+        if self.transport.kind != "http":
+            self._end_all(str(e))
+
+    def _end_all(self, why: str) -> None:
+        for r in list(self.open_requests.values()):
+            self._ended(r, why)
+
+    def _open_request_of(self, msg: JsonObject) -> OpenRequest | None:
+        """The open request a notification belongs to, by the ID in its _meta."""
+        sub_id = as_obj(as_obj(msg.get("params")).get("_meta")).get(META_SUBSCRIPTION_ID)
+        return self.open_requests.get(sub_id) if isinstance(sub_id, (int, str)) else None
+
+    def _served_open_request(self, msg: JsonObject) -> bool:
+        if msg.get("method") == "notifications/cancelled":  # on stdio, how a server ends a subscription
+            req_id = as_obj(msg.get("params")).get("requestId")
+            r = self.open_requests.get(req_id) if isinstance(req_id, (int, str)) else None
+            if r is None:
+                return False
+            self._ended(r, "the server cancelled it")
+            return True
+        r = self._open_request_of(msg)
+        return r is not None and r.on_notification(msg)
+
+    # ── the rest of the receive loop ───────────────────────────────────
+
     def pump(self) -> None:
         """Handle anything that arrived while idle (between prompts)."""
-        for msg in self.transport.poll():
-            self.handle_incoming(msg)
+        while True:
+            try:
+                msgs = self.transport.poll()
+            except ConnectionClosed as e:
+                self._connection_lost(e)
+                raise
+            if not msgs:
+                break
+            for msg in msgs:
+                self.handle_incoming(msg)
         if isinstance(self.transport, StdioTransport):
             self.transport.flush_stderr()
 
@@ -391,13 +542,17 @@ class McpSession:
         kind = classify(msg)
         if kind == Kind.NOTIFICATION and isinstance(msg, dict):
             self._observe_notification(msg)
+            if self._served_open_request(msg):
+                return
             for listener in self.notification_listeners:
                 listener(msg)
         elif kind == Kind.REQUEST and isinstance(msg, dict):
             self._serve(msg)
         elif kind == Kind.RESPONSE and isinstance(msg, dict):
             rid = msg.get("id")
-            if rid in self._abandoned:
+            if isinstance(rid, (int, str)) and rid in self.open_requests:
+                self._ended(self.open_requests[rid], "the server closed it", msg)
+            elif rid in self._abandoned:
                 self._abandoned.discard(rid)
                 eprint(dim(f"  (late response to cancelled request {sanitize(str(rid))} discarded)"))
             else:
@@ -697,6 +852,7 @@ class McpSession:
         self.apply_wire()
 
     def reconnect(self) -> None:
+        self._end_all("the connection was restarted")
         self.transport.reconnect()
         self._abandoned.clear()
         self.state = ServerState(offered=self.offer_version)

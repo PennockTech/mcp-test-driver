@@ -13,6 +13,9 @@ mid-call server request is sent and its answer awaited:
     ("sleep", seconds)
     ("hold", sub_id)           keep a subscription stream open until the
                                client cancels it (HTTP only; no-op on stdio)
+    ("publish", (sub_id, msg)) write a message on that subscription's stream
+                               (on stdio, the one there is)
+    ("drop", sub_id)           close that subscription's stream (HTTP only)
 
 Scenario keys (all optional):
     mode            "handshake" | "stateless" | "dual"  (default "handshake")
@@ -24,6 +27,11 @@ Scenario keys (all optional):
     tool_scripts    {tool: [step, ...]}  steps: {"notify": msg} {"request": msg}
                     {"reply": result} {"reply_error": err} {"stderr": s} {"exit": n}
                     {"raw": s} {"sleep": s} {"mrtr": {key: request}}
+                    {"touch": uri}  tell the subscriptions/listen requests that
+                      asked for this URI that it changed
+                    {"end_subscriptions": "result" | "cancelled" | "drop"}
+                      end every open subscription, by its response, by
+                      notifications/cancelled, or by closing its stream
                       (add "always": true to ask again on every retry)
                     {"task": {"polls": n, "input": {key: request}?, "result": {...}}}
                       (or "error": {...} for a task that fails)
@@ -73,7 +81,7 @@ class FakeMcp:
         self.initialized = False
         self.negotiated: str | None = None
         self._next_id = 1000
-        self.subscriptions: set[Any] = set()
+        self.subscriptions: dict[Any, dict[str, Any]] = {}  # request ID -> its params
         self.tasks: dict[str, dict[str, Any]] = {}
 
     # ── helpers ────────────────────────────────────────────────────────
@@ -131,7 +139,7 @@ class FakeMcp:
             if method == "notifications/cancelled":
                 sub = params.get("requestId")
                 if sub in self.subscriptions:
-                    self.subscriptions.discard(sub)
+                    del self.subscriptions[sub]
                     yield ("send", self.listen_closed(sub))
                 return
             if method == "notifications/initialized":
@@ -246,7 +254,7 @@ class FakeMcp:
             support = self.s.get("listen_support", [
                 "toolsListChanged", "promptsListChanged", "resourcesListChanged", "resourceSubscriptions"])
             acked = {k: v for k, v in flt.items() if k in support}
-            self.subscriptions.add(req_id)
+            self.subscriptions[req_id] = params
             tag = {META + "subscriptionId": req_id}
             yield ("send", {"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
                             "params": {"_meta": tag, "notifications": acked}})
@@ -398,6 +406,21 @@ class FakeMcp:
                 return
             elif "stderr" in step:
                 yield ("stderr", step["stderr"])
+            elif "touch" in step:
+                for sub, p in self.subscriptions.items():
+                    if step["touch"] in (p.get("notifications") or {}).get("resourceSubscriptions", []):
+                        yield ("publish", (sub, {
+                            "jsonrpc": "2.0", "method": "notifications/resources/updated",
+                            "params": {"_meta": {META + "subscriptionId": sub}, "uri": step["touch"]}}))
+            elif "end_subscriptions" in step:
+                for sub in list(self.subscriptions):
+                    del self.subscriptions[sub]
+                    if step["end_subscriptions"] == "result":
+                        yield ("publish", (sub, self.listen_closed(sub)))
+                    elif step["end_subscriptions"] == "cancelled":
+                        yield ("publish", (sub, {"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                                 "params": {"requestId": sub, "reason": "shutting down"}}))
+                    yield ("drop", sub)
             elif "raw" in step:
                 yield ("raw", step["raw"])
             elif "sleep" in step:

@@ -17,6 +17,7 @@ from ..parse import parse_args
 from ..protocol import completion_params
 from ..render import human_size, render_result
 from ..sanitize import sanitize, sanitize_any
+from ..subscriptions import ListenRequest, resource_subscriptions
 from . import Arg, Args, Command, CommandError, Flag, ListCommand, Param, ViewCommand, display_tool_name
 from .saving import Payload, SaveCommand, server_provenance
 
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
     from ..handlers import RootsHandler
     from ..repl import Repl
 
+# How long /resource subscribe waits for the server's acknowledgment before saying it has none.
+_ACK_WAIT = 10.0
 
 # ── tools ──────────────────────────────────────────────────────────────
 
@@ -87,7 +90,8 @@ def _resource_like_lines(r: JsonObject, uri_key: str) -> list[str]:
 
 
 class Resource(Command, name="/resource", alias="/lr", hidden_alias=("/resources",), group="resources",
-               summary="List resources, or save one to a file"):
+               also="watch change update notification",
+               summary="List resources, save one to a file, or subscribe to its changes"):
     default = "list"
 
 
@@ -124,6 +128,53 @@ class ResourceSave(SaveCommand, parent=Resource, name="save",
         return Payload(data, server_provenance(repl), f"{kind} of {sanitize(uri)}{note}", notes=more)
 
 
+class ResourceSubscribe(Command, parent=Resource, name="subscribe", hidden_top_alias=("/subscribe", "/sub"),
+                        summary="be told when the resource changes, until you unsubscribe"):
+    params = (Param("uri", complete=Arg.RESOURCE),)
+    notes = ("Before 2026-07-28 this sends resources/subscribe.  From 2026-07-28 it opens a "
+             "subscriptions/listen request for the URI and keeps it open.")
+
+    def run(self, repl: Repl, a: Args) -> None:
+        uri = a.text("uri")
+        session = repl.session
+        if session.state.era != "stateless":
+            repl.call("resources/subscribe", {"uri": uri})
+            print(dim(f"Subscribed to {sanitize(uri)}."))
+            return
+        r = ListenRequest(session, {"resourceSubscriptions": [uri]}, uri=uri)
+        session.open_request(r, wait=_ACK_WAIT)
+        if r.ended is not None:
+            if r.response is not None:
+                repl.remember(r.response)
+            raise r.error or CommandError(f"Not subscribed to {sanitize(uri)}: {sanitize(r.ended)}.")
+        if r.declined() and r.confirmed:
+            session.stop_request(r, "nothing to wait for")
+            raise CommandError(f"The server declined to send updates of {sanitize(uri)}.")
+        r.note_if_unconfirmed()
+        r.announce = True
+        print(dim(f"Subscribed to {sanitize(uri)}.  Updates show before the next prompt; /listen shows them live."))
+
+
+class ResourceUnsubscribe(Command, parent=Resource, name="unsubscribe", hidden_top_alias=("/unsubscribe", "/unsub"),
+                          summary="stop being told"):
+    params = (Param("uri", complete=Arg.RESOURCE),)
+
+    def run(self, repl: Repl, a: Args) -> None:
+        uri = a.text("uri")
+        session = repl.session
+        if session.state.era != "stateless":
+            repl.call("resources/unsubscribe", {"uri": uri})
+        else:
+            open_now = resource_subscriptions(session)
+            mine = [r for r in open_now if r.uri == uri]
+            if not mine:
+                others = ", ".join(dict.fromkeys(sanitize(r.uri or "") for r in open_now))
+                raise CommandError(f"Not subscribed to {sanitize(uri)}.  Subscribed to: {others or 'nothing'}.")
+            for r in mine:
+                session.stop_request(r, "unsubscribed")
+        print(dim(f"Unsubscribed from {sanitize(uri)}."))
+
+
 def _resource_uri(repl: Repl, target: str) -> str:
     """The URI a save target means: a listed URI wins, then a name only one resource has.
 
@@ -152,24 +203,6 @@ class Read(Command, name="/read", alias="/r", group="resources", summary="Read a
 
     def run(self, repl: Repl, a: Args) -> None:
         repl.show(repl.session.read_resource(a.text("uri")))
-
-
-class Subscribe(Command, name="/subscribe", alias="/sub", group="resources",
-                also="watch change update", summary="Subscribe to resource updates"):
-    params = (Param("uri", complete=Arg.RESOURCE),)
-
-    def run(self, repl: Repl, a: Args) -> None:
-        repl.call("resources/subscribe", {"uri": a.text("uri")})
-        print(dim(f"Subscribed to {sanitize(a.text('uri'))}."))
-
-
-class Unsubscribe(Command, name="/unsubscribe", alias="/unsub", group="resources",
-                  summary="Unsubscribe from resource updates"):
-    params = (Param("uri", complete=Arg.RESOURCE),)
-
-    def run(self, repl: Repl, a: Args) -> None:
-        repl.call("resources/unsubscribe", {"uri": a.text("uri")})
-        print(dim(f"Unsubscribed from {sanitize(a.text('uri'))}."))
 
 
 # ── prompts ────────────────────────────────────────────────────────────

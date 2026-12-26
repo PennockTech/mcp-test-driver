@@ -370,6 +370,8 @@ def make_completer(state: CompletionState):  # noqa: ANN201
         elif begin == 0 or not before:
             matches = sorted(c for c in state.all_first_words if c.startswith(text))
         else:
+            # An old name for a subcommand is never offered, but its argument still completes.
+            before = [*commands.unalias(before[0]).split(), *before[1:]]
             first = before[0]
             cmd = commands.resolve(first)
             if cmd is not None:

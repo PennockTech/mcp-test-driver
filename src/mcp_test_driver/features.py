@@ -86,7 +86,7 @@ def facilities(session: McpSession, lists: dict[str, list[dict[str, Any]]],
                        res.commands)
     out.append(res)
     subscribe = as_obj(caps.get("resources")).get("subscribe") is True
-    out.append(Facility("subscribe", "yes" if subscribe else "no", "", "/subscribe"))
+    out.append(Facility("subscribe", "yes" if subscribe else "no", "", "/resource subscribe"))
     out.append(_listed("prompts", "prompts" in caps, lists.get("prompts"),
                        _count(len(lists.get("prompts") or []), "prompt"), "/prompts, /prompt"))
     out.append(Facility("completions", "yes" if "completions" in caps else "no", "", "/complete"))

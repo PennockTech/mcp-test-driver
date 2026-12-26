@@ -31,10 +31,14 @@ class SseParser:
     server's reconnection delay.  An event with an id but no data (the
     2025-11-25 "priming" event) is not dispatched but does update
     last_event_id; `primed` records that one was seen.
+
+    The size limit covers the whole stream, or with `per_event` each event:
+    a stream meant to stay open for hours would reach any total.
     """
 
-    def __init__(self, max_bytes: int) -> None:
+    def __init__(self, max_bytes: int, *, per_event: bool = False) -> None:
         self._max = max_bytes
+        self._per_event = per_event
         self.total_bytes = 0
         self.last_event_id: str | None = None
         self.retry_ms: int | None = None
@@ -46,11 +50,15 @@ class SseParser:
     def feed(self, raw: bytes) -> SseEvent | None:
         self.total_bytes += len(raw)
         if self.total_bytes > self._max:
-            raise SseLimitExceeded(f"SSE stream exceeds {self._max} octets")
+            raise SseLimitExceeded(f"SSE {'event' if self._per_event else 'stream'} exceeds {self._max} octets")
         line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
         if line == "":
+            if self._per_event:
+                self.total_bytes = 0
             return self._dispatch()
         if line.startswith(":"):
+            if self._per_event:
+                self.total_bytes -= len(raw)  # a keepalive is not part of any event
             return None
         name, sep, value = line.partition(":")
         if sep and value.startswith(" "):

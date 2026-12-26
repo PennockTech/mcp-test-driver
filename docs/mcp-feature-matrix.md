@@ -57,7 +57,7 @@ client to server, S→C is server to client.
 | `notifications/initialized` | C→S | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ |
 | `server/discover` | C→S | — | — | — | — | **new** | ✓ start-up probe (`--era auto`); `/discover` |
 | `ping` | both | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ both directions |
-| `notifications/cancelled` | both | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ sent on Ctrl-C and timeout; displayed |
+| `notifications/cancelled` | both | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ sent on Ctrl-C and timeout (not for a subscription over HTTP from 2026-07-28, which ends by closing its stream); displayed |
 | `notifications/progress` | both | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ displayed; `/progress` attaches tokens |
 | `tools/list` | C→S | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `tools/call` | C→S | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -65,8 +65,8 @@ client to server, S→C is server to client.
 | `resources/list` | C→S | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `resources/templates/list` | C→S | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `resources/read` | C→S | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `resources/subscribe` | C→S | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ |
-| `resources/unsubscribe` | C→S | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ |
+| `resources/subscribe` | C→S | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ `/resource subscribe` (2026-07-28: `subscriptions/listen`) |
+| `resources/unsubscribe` | C→S | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ `/resource unsubscribe` |
 | `notifications/resources/list_changed` | S→C | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ refreshes the cache |
 | `notifications/resources/updated` | S→C | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ displayed |
 | `prompts/list` | C→S | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -75,7 +75,7 @@ client to server, S→C is server to client.
 | `completion/complete` | C→S | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ `/complete` |
 | `logging/setLevel` | C→S | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ `/loglevel` (`--rpc` forces it in 2026-07-28) |
 | `notifications/message` | S→C | ✓ | ✓ | ✓ | ✓ | ✓ (D) | ✓ displayed by level |
-| `subscriptions/listen` | C→S | — | — | — | — | **new** | ✓ `/listen` |
+| `subscriptions/listen` | C→S | — | — | — | — | **new** | ✓ `/listen`, `/resource subscribe` |
 | `notifications/subscriptions/acknowledged` | S→C | — | — | — | — | **new** | ✓ checked against the request |
 | `roots/list` | S→C | ✓ | ✓ | ✓ | ✓ | ✓ in MRTR (D) | ✓ requests and MRTR |
 | `notifications/roots/list_changed` | C→S | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ `/roots add` / `/roots remove` |

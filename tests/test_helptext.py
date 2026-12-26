@@ -217,7 +217,7 @@ class TestHelpWord:
     def test_a_page_names_the_other_commands_of_its_topic(self, capsys: pytest.CaptureFixture[str]) -> None:
         for typed in ("/resource", "/resource save"):
             out = help_for(capsys, typed)
-            assert "See also: /read, /templates, /subscribe, /unsubscribe, /app, /skills" in out
+            assert "See also: /read, /templates, /app, /skills" in out
         for top in commands.REGISTRY.values():
             see = help_for(capsys, top.name).split("See also: ")[1].split("Topic:")[0].replace(",", " ").split()
             assert see == [c.name for c in commands.in_group(top.group) if c is not top], top.name

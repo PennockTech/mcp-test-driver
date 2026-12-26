@@ -4,16 +4,13 @@
 
 from __future__ import annotations
 
-import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ..color import bold, dim, yellow
-from ..diagnostics import Level
-from ..messages import Kind, as_obj, classify
-from ..protocol import META_SUBSCRIPTION_ID
+from ..color import dim, yellow
 from ..sanitize import safe_json, sanitize
-from ..transport import HttpStatusError, HttpTransport, NoPendingMessages, ReceiveTimeout, TransportError
+from ..subscriptions import ListenRequest
+from ..transport import HttpStatusError, HttpTransport, TransportError
 from . import Args, Command, CommandError, Param
 
 if TYPE_CHECKING:
@@ -84,72 +81,28 @@ def _listen(repl: Repl, secs: float, flt: dict[str, Any]) -> None:
             transport.close_listen_stream()
 
 
-def _drain_for(repl: Repl, secs: float, stop_id: Any = None) -> bool:
-    """Show incoming messages until time runs out; True if stop_id's response came."""
-    deadline = time.monotonic() + secs
+def _drain_for(repl: Repl, secs: float, stop: Callable[[], bool] = lambda: False) -> None:
+    """Show incoming messages until time runs out, `stop()` says so, or Ctrl-C."""
     try:
-        while (remaining := deadline - time.monotonic()) > 0:
-            try:
-                msg = repl.session.transport.receive(timeout=min(remaining, 1.0))
-            except ReceiveTimeout:
-                continue
-            except NoPendingMessages:
-                time.sleep(min(remaining, 0.2))
-                continue
-            if stop_id is not None and classify(msg) == Kind.RESPONSE and as_obj(msg).get("id") == stop_id:
-                return True
-            repl.session.handle_incoming(msg)
+        repl.session.serve_until(stop, secs)
     except KeyboardInterrupt:
         print()
-    return False
 
 
 def _listen_stateless(repl: Repl, secs: float, flt: dict[str, Any]) -> None:
     session = repl.session
-    req = session.build_request("subscriptions/listen", {"notifications": flt})
-    sub_id = req["id"]
-    acked: dict[str, Any] = {}
-
-    def on_ack(msg: dict[str, Any]) -> None:
-        if msg.get("method") != "notifications/subscriptions/acknowledged":
-            return
-        p = as_obj(msg.get("params"))
-        if as_obj(p.get("_meta")).get(META_SUBSCRIPTION_ID) != sub_id:
-            return
-        acked.update(as_obj(p.get("notifications")))
-        print(bold(f"Subscription {sub_id} acknowledged: ") + safe_json(acked, indent=None))
-        declined = sorted(k for k in flt if k not in acked)
-        if declined:
-            print(dim(f"  server declined: {', '.join(declined)}"))
-        extra = {k for k in acked if k not in flt}
-        if extra:
-            session.findings.violation(
-                "subscription-extra-types",
-                f"server acknowledged notification types we did not request: {', '.join(sorted(extra))}",
-                "basic/patterns/subscriptions",
-            )
-
-    session.notification_listeners.append(on_ack)
+    r = ListenRequest(session, flt)
     print(dim(f"subscriptions/listen {safe_json(flt, indent=None)} for {secs:g}s (Ctrl-C to stop)..."))
     try:
-        session.transport.send(req)
-        closed = _drain_for(repl, secs, stop_id=sub_id)
-        if closed:
-            print(yellow("The server closed the subscription."))
+        session.open_request(r)
+        _drain_for(repl, secs, lambda: r.ended is not None)
+        if r.response is not None and r.error is not None:
+            repl.remember(r.response)
+            raise r.error
+        if r.ended is not None:
+            print(yellow(f"The subscription is over: {sanitize(r.ended)}."))
             return
-        session.notify("notifications/cancelled", {"requestId": sub_id, "reason": "listen period over"})
-        if isinstance(session.transport, HttpTransport) and session.transport.kind == "http":
-            session.transport.abandon_streams()
-        elif not _drain_for(repl, 2.0, stop_id=sub_id):
-            print(dim("(no closing response to the subscription)"))
-        if not acked:
-            session.findings.violation(
-                "subscription-not-acknowledged",
-                "server never sent notifications/subscriptions/acknowledged",
-                "basic/patterns/subscriptions#acknowledgment",
-                level=Level.WARNING,
-            )
+        session.stop_request(r, "listen period over")
+        r.note_if_unconfirmed()
     except TransportError as e:
         raise CommandError(f"Transport error: {sanitize(str(e))}") from e
-    finally:
-        session.notification_listeners.remove(on_ack)
