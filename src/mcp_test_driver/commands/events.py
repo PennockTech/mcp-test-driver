@@ -243,8 +243,7 @@ class EventWatch(Command, parent=Event, name="watch",
         if not hub.active:
             raise CommandError("No subscriptions to watch; /event subscribe makes one.")
         secs = cast("float | None", a.value("secs"))
-        # A server that we started shares our terminal, and would get the signal of a Ctrl-C.
-        with keys(take_interrupt=repl.session.transport.kind == "stdio") as k:
+        with keys() as k:
             how = "Ctrl-C to stop" if k is None else "space pauses, any other key stops"
             print(dim(f"Watching{'' if secs is None else f' for {secs:g}s'} ({how}); "
                       f"at most {WATCH_EVENTS} events a second are shown..."))
@@ -265,7 +264,7 @@ def _watch(repl: Repl, secs: float | None, k: Keys | None) -> None:
         for key in pressed:
             if key == " ":
                 paused = not paused
-            elif key.isprintable() or key in "\r\n\x03\x04":
+            elif key.isprintable() or key in "\r\n\x04":
                 raise KeyboardInterrupt
         return False
 

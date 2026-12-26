@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import SAMPLE_TOOLS
+from tests.conftest import SAMPLE_TOOLS, read_log
 from tests.test_events import scenario
 from tests.test_subscriptions import STATELESS
 
@@ -32,6 +32,7 @@ class Terminal:
     def __init__(self) -> None:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)  # ignored if the tests run in the background
             os.environ.update(TERM="xterm", PS1="SHELL> ", NO_COLOR="1", BASH_SILENCE_DEPRECATION_WARNING="1")
             os.execv(str(BASH), ["bash", "--norc", "--noprofile", "-i"])
         self.seen = ""
@@ -153,7 +154,7 @@ SHOW_KEYS = """
 import readline
 import time
 from mcp_test_driver.lineinput import keys, read_line
-with keys(take_interrupt=True) as k:
+with keys() as k:
     print("READY", flush=True)
     seen = ""
     while "q" not in seen:
@@ -187,11 +188,11 @@ def _modes(term: Terminal) -> str:
 
 def _is_restored(term: Terminal) -> bool:
     modes = _modes(term)
-    return "intr = ^C" in modes and {"icanon", "echo"} <= set(modes.split())
+    return {"icanon", "echo"} <= set(modes.split())
 
 
 def test_keys_come_at_once_and_escape_sequences_never(key_reader: Terminal) -> None:
-    for sent, seen in (("x", "'x'"), ("\x03", "'\\x03'"), ("\x1b[Ay", "'y'"), ("\x1b[1;5Cz", "'z'"), ("\x1bOPw", "'w'")):
+    for sent, seen in (("x", "'x'"), ("\x04", "'\\x04'"), ("\x1b[Ay", "'y'"), ("\x1b[1;5Cz", "'z'"), ("\x1bOPw", "'w'")):
         key_reader.send(sent)
         assert key_reader.expect(seen).strip() == ""  # nothing else, and no echo
     # One that arrives in pieces, as over a slow link.
@@ -217,10 +218,10 @@ def test_keys_give_the_terminal_back_while_stopped(key_reader: Terminal, sig: si
         if sig == signal.SIGTSTP:
             assert _is_restored(key_reader)
         key_reader.send("fg\r")
-        key_reader.expect("\n")
+        key_reader.expect("keys.py\r\n")  # the shell names the job
         key_reader.settle()
-        key_reader.send("\x03")
-        key_reader.expect("'\\x03'")  # a key again
+        key_reader.send("e")
+        assert key_reader.expect("'e'") == ""  # a key again, and no echo
     key_reader.send("q")
     key_reader.expect("OVER")
     key_reader.expect("SHELL> ")
@@ -240,12 +241,12 @@ def test_a_prompt_during_keys_is_an_ordinary_one(key_reader: Terminal) -> None:
     key_reader.settle()
     key_reader.send("\x03")
     key_reader.expect("INTERRUPTED")
-    key_reader.send("\x03")
-    key_reader.expect("'\\x03'")
+    key_reader.send("e")
+    key_reader.expect("'e'")
 
 
 class TestEventWatch:
-    """The keys of /event watch, with a stdio server that dies of the signal Ctrl-C sends."""
+    """The keys of /event watch, with a stdio server that would die of SIGINT."""
 
     @pytest.fixture
     def watching(self, shell: Terminal, fake_stdio: Callable[[dict[str, Any]], list[str]]) -> Terminal:
@@ -311,3 +312,78 @@ class TestEventWatch:
         watching.expect("mcp> ")
         watching.send("/event status\r")
         watching.expect("push, over: Server closed its stdout")
+
+
+# ── Ctrl-C, and servers that use the terminal ──────────────────────────
+
+
+@pytest.fixture
+def slow(shell: Terminal, fake_stdio: Callable[[dict[str, Any]], list[str]], log_path: Path) -> Terminal:
+    """The driver on a server that would die of SIGINT, with a tool that takes a while."""
+    _start(shell, fake_stdio({
+        "versions": ["2025-11-25"], "log_path": str(log_path),
+        "tools": [{"name": n, "inputSchema": {"type": "object"}} for n in ("nap", "quick")],
+        "tool_scripts": {"nap": [{"sleep": 2}, {"reply": {"content": []}}],
+                         "quick": [{"reply": {"content": [{"type": "text", "text": "still here"}]}}]}}))
+    return shell
+
+
+@pytest.mark.parametrize("line", ["nap", "/listen 20"])
+def test_ctrl_c_stops_the_command_and_not_the_server(slow: Terminal, line: str, log_path: Path) -> None:
+    slow.send(line + "\r")
+    slow.expect("\n")
+    slow.settle()
+    start = time.monotonic()
+    slow.send("\x03")
+    slow.expect("mcp> ")
+    assert time.monotonic() - start < 1.5  # it does not wait for the server to agree
+    slow.send("quick\r")
+    slow.expect("still here")
+    cancelled = [m for m in read_log(log_path) if m.get("method") == "notifications/cancelled"]
+    assert len(cancelled) == (line == "nap")
+
+
+def test_lines_typed_during_a_request_are_kept(slow: Terminal) -> None:
+    slow.send("nap\r")
+    slow.settle()
+    slow.send("quick\n")
+    slow.expect("still here")
+
+
+class TestServerUsesTheTerminal:
+    """Like ssh asking for a password, with the echo off."""
+
+    ASK = 'stty -echo </dev/tty; printf "Secret: " >/dev/tty; read x </dev/tty; stty echo </dev/tty; echo "got $x" >&2; '
+
+    @pytest.fixture
+    def asking(self, shell: Terminal, fake_stdio: Callable[[dict[str, Any]], list[str]]) -> Terminal:
+        server = ["sh", "-c", self.ASK + 'exec "$@"', "sh", *fake_stdio({"versions": ["2025-11-25"]})]
+        shell.send(shlex.join([sys.executable, "-m", "mcp_test_driver", "--no-trace", "-q", *server]) + "\r")
+        shell.expect("The server wants to use the terminal")
+        shell.expect("Secret: ")
+        shell.settle()
+        return shell
+
+    def test_it_gets_the_answer(self, asking: Terminal) -> None:
+        asking.send("hunter2\n")
+        assert "hunter2" not in asking.expect("[server stderr] got ")
+        asking.expect("hunter2")
+        asking.expect("mcp> ")
+        asking.send("/ping\r")
+        asking.expect("mcp> ")
+
+    def test_ctrl_c_ends_it_and_the_echo_is_back(self, asking: Terminal) -> None:
+        asking.send("\x03")
+        asking.expect("SHELL> ")
+        assert _is_restored(asking)
+
+    def test_ctrl_z(self, asking: Terminal) -> None:
+        asking.send("\x1a")
+        asking.expect("SHELL> ")
+        assert _is_restored(asking)
+        asking.send("fg\r")
+        asking.expect("The server wants to use the terminal")
+        asking.settle()
+        asking.send("hunter2\n")
+        asking.expect("got hunter2")
+        asking.expect("mcp> ")
