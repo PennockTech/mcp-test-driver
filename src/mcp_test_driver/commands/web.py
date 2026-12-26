@@ -12,7 +12,7 @@ from ..render import human_size
 from ..sanitize import sanitize, sanitize_any
 from ..transport.http_sse import HttpSseTransport
 from ..messages import JsonObject
-from . import Args, Command, CommandError, ListCommand, Param, ViewCommand, positive_number
+from . import Args, Command, CommandError, ListCommand, Param, ViewCommand, whole_number
 from .saving import Payload, SaveCommand
 
 if TYPE_CHECKING:
@@ -203,7 +203,7 @@ class Icon(ListCommand, name="/icon", group="server", also="image picture logo",
     empty = "No icons declared.  A Server Card's icons are listed after /server-card."
 
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
-        return [_icon_item(n, ref) for n, ref in enumerate(_icon_refs(repl), 1)]
+        return [_icon_item(n, ref) for n, ref in enumerate(_icon_refs(repl))]
 
     def lines(self, item: JsonObject) -> list[str]:
         icon = item["icon"] if isinstance(item["icon"], dict) else {}
@@ -223,7 +223,7 @@ class Icon(ListCommand, name="/icon", group="server", also="image picture logo",
 
 class IconSave(SaveCommand, parent=Icon, name="save",
                summary="write icon n to a new file; http(s) icons are fetched only from the origin that named them"):
-    params = (Param("n", convert=positive_number), Param("file"))
+    params = (Param("n", convert=whole_number), Param("file"))
 
     def fetch(self, repl: Repl, a: Args) -> Payload:
         from .. import icons
@@ -231,9 +231,9 @@ class IconSave(SaveCommand, parent=Icon, name="save",
 
         n, path = a.number("n"), a.path("file")
         refs = _icon_refs(repl)
-        if not 1 <= n <= len(refs):
-            raise CommandError(f"No icon {n}; /icon lists {len(refs)}.")
-        ref = refs[n - 1]
+        if not 0 <= n < len(refs):
+            raise CommandError(f"No icon {n}; /icon lists {len(refs)}, numbered from 0.")
+        ref = refs[n]
         got = icons.load(ref, repl.fetcher())
         if isinstance(got, str):
             raise CommandError(got)

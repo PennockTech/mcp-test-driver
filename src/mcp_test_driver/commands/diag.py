@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -122,13 +124,9 @@ def _blocks(repl: Repl, a: Args) -> list[Block]:
 class ResultList(ListCommand, parent=Result, name="list", hidden_top_alias=("/results",),
                  also="all so far previous earlier history",
                  summary="every result kept so far: its number, the call it answered, its shape"):
-    params = (RESULT_REF,)  # only to say where the old form went
     empty = "No results yet."
 
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
-        if (ref := a.opt_text("ref")) is not None:
-            raise CommandError(f"/result list lists every result; for the parts of one, use "
-                               f"/result blocks {sanitize(ref)}.")
         return results_listing(repl)
 
     def render(self, repl: Repl, data: list[JsonObject]) -> None:
@@ -145,12 +143,15 @@ class ResultList(ListCommand, parent=Result, name="list", hidden_top_alias=("/re
 
 
 class ResultBlocks(ListCommand, parent=Result, name="blocks",
-                   summary="its content blocks, numbered, with the file name each gets"):
+                   summary="its content blocks, numbered from 0, with the path to each and the file name it gets"):
     params = (RESULT_REF,)
 
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
+        last = repl.values.results.last
+        base = a.opt_text("ref") or (f"${last}" if last else "$")
         return [{"number": b.number, "kind": b.kind, "mimeType": b.mime, "uri": b.uri, "file": b.file,
-                 "size": len(b.data) if b.data is not None else None, "note": b.note} for b in _blocks(repl, a)]
+                 "size": len(b.data) if b.data is not None else None, "note": b.note,
+                 "path": f"{base}:raw.result.{b.path}" if b.path else ""} for b in _blocks(repl, a)]
 
     def render(self, repl: Repl, data: list[JsonObject]) -> None:
         if not data:
@@ -166,6 +167,8 @@ class ResultBlocks(ListCommand, parent=Result, name="blocks",
             line += f"  {sanitize(item['uri'])}"
         if item["file"]:
             line += dim(f"  → {sanitize(item['file'])}")
+        if item["path"]:
+            line += dim(f"  {sanitize(item['path'])}")
         return [line]
 
 
@@ -187,9 +190,7 @@ class ResultShow(Command, parent=Result, name="show",
         if n is None:
             return as_json(value_of(response, repl.values.results.mode))
         blocks = _blocks(repl, a)
-        if not (n.isdigit() and 1 <= int(n) <= len(blocks)):
-            raise CommandError(f"No block {sanitize(n)!r}: the response has {len(blocks)} (/result blocks).")
-        b = blocks[int(n) - 1]
+        b = _block(blocks, n)
         if b.data is None:
             raise CommandError(f"Block {b.number} has no content to send: {b.note}.")
         return b.data
@@ -213,22 +214,25 @@ class ResultSave(SaveCommand, parent=Result, name="save",
             n = sum(b.data is not None for b in blocks)
             return Payload(zip_of(blocks), server_provenance(repl), f"{n} block{'' if n == 1 else 's'} and {MANIFEST}, zipped,",
                            advice=UNTRUSTED_MANY)
-        if not (what.isdigit() and 1 <= int(what) <= len(blocks)):
-            raise CommandError(f"No block {sanitize(what)!r}: the last response has blocks 1 to {len(blocks)} "
-                               "(/result blocks).")
-        b = blocks[int(what) - 1]
+        b = _block(blocks, what)
         if b.data is None:
             raise CommandError(f"Block {b.number} has nothing to save: {b.note}.")
         return Payload(b.data, server_provenance(repl), f"block {b.number}")
+
+
+def _block(blocks: list[Block], n: str) -> Block:
+    """Block n, counting from 0; a negative n counts back from the last (-1)."""
+    if re.fullmatch(r"-?[0-9]+", n) and -len(blocks) <= int(n) < len(blocks):
+        return blocks[int(n)]
+    where = f"blocks 0 to {len(blocks) - 1}" if blocks else "no blocks"
+    raise CommandError(f"No block {sanitize(n)!r}: the response has {where} (/result blocks).")
 
 
 def _show(response: dict[str, Any], blocks: list[Block], n: str | None) -> None:
     if n is None:
         render_response(response)
         return
-    if not (n.isdigit() and 1 <= int(n) <= len(blocks)):
-        raise CommandError(f"No block {sanitize(n)!r}: the last response has {len(blocks)} (/result blocks).")
-    b = blocks[int(n) - 1]
+    b = _block(blocks, n)
     if b.kind == "structured":
         print(safe_json(b.raw))
     elif b.kind == "resource" and isinstance(b.raw, dict) and "type" not in b.raw:

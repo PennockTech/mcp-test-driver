@@ -149,13 +149,17 @@ def value_of(response: JsonObject, mode: str = "json") -> JsonValue:
 
 
 class ResultStore:
-    """The numbered results.  Their responses are in the trace history; a variable keeps its own."""
+    """The numbered results.  $0 is the server's handshake response, kept whole for the
+    session; $1 on are the responses since, in the trace history; a variable keeps its own."""
 
     def __init__(self, keep: int = KEEP_RESULTS) -> None:
         self.keep = keep
         self._items: deque[Result] = deque()
-        self.last = 0
+        self.last = 0  # the newest number given; 0 until a command has a response
         self.mode = "json"
+        # Where $0 comes from: the session's last successful handshake (set by the REPL).
+        self.handshake: Callable[[], tuple[JsonObject | None, str]] = lambda: (None, "")
+        self._zero: Result | None = None
 
     def add(self, response: JsonObject) -> Result:
         data = serialize(response)
@@ -169,13 +173,27 @@ class ResultStore:
             self._items.popleft()
         return r
 
+    def zero(self) -> Result | None:
+        """$0, the handshake response; a new successful handshake replaces it, and renumbers nothing."""
+        response, method = self.handshake()
+        if response is None:
+            return None
+        if self._zero is None or self._zero.held is not response:
+            self._zero = Result(0, response, len(serialize(response)), self.mode, None, method)
+        self._zero.mode = self.mode
+        return self._zero
+
     def get(self, n: int) -> Result:
-        """Result n; -1 is the newest, -2 the one before."""
-        if not self.last:
+        """Result n; -1 is the newest, -2 the one before.  Before any command, the newest is $0."""
+        zero = self.zero()
+        if zero is None and not self.last:
             raise RefError("No results yet.")
         number = self.last + 1 + n if n < 0 else n
-        if number < 1 or number > self.last:
-            raise RefError(f"No result {n}: results are numbered 1 to {self.last}.")
+        first = 0 if zero is not None else 1
+        if number < first or number > self.last:
+            raise RefError(f"No result {n}: results are numbered {first} to {self.last}.")
+        if number == 0 and zero is not None:
+            return zero
         for r in self._items:
             if r.number == number:
                 _ = r.response  # raises, saying why, if it has been dropped
@@ -183,8 +201,9 @@ class ResultStore:
         raise RefError(f"Result {number} is no longer kept; the oldest kept is {self._items[0].number}.")
 
     def __iter__(self) -> Iterator[Result]:
-        """The results whose responses are still kept."""
-        return iter([r for r in self._items if r.available])
+        """$0, then the results whose responses are still kept."""
+        zero = self.zero()
+        return iter(([zero] if zero is not None else []) + [r for r in self._items if r.available])
 
 
 # ── variables ──────────────────────────────────────────────────────────

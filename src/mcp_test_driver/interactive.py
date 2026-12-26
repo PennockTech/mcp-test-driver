@@ -185,7 +185,7 @@ class ElicitationHandler:
         default = prop.get("default")
         if choices:
             values, labels, multi = choices
-            for i, (v, label) in enumerate(zip(values, labels, strict=True), 1):
+            for i, (v, label) in enumerate(zip(values, labels, strict=True)):
                 extra = f" ({sanitize(v)})" if label != v else ""
                 print(f"    {i}. {sanitize(label)}{extra}")
         hint = []
@@ -218,12 +218,12 @@ class ElicitationHandler:
         picks = [p.strip() for p in raw.split(",")] if multi else [raw]
         out = []
         for p in picks:
-            if p.isdigit() and 1 <= int(p) <= len(values):
-                out.append(values[int(p) - 1])
+            if p.isdigit() and int(p) < len(values):  # choices count from 0, as every number does
+                out.append(values[int(p)])
             elif p in values:
                 out.append(p)
             else:
-                raise ValueError(f"choose from 1-{len(values)}")
+                raise ValueError(f"choose from 0-{len(values) - 1}")
         return out if multi else out[0]
 
 

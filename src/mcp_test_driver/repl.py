@@ -184,6 +184,7 @@ class Repl:
         self.last_response: dict[str, Any] | None = None
         # Every response shown is a numbered result; variables name them (decision 0024).
         self.values = Values()
+        self.values.results.handshake = lambda: (self.session.state.handshake, self.session.state.handshake_method)
         # The line after each result; only at an interactive prompt (see run()).
         self.hints = True
         self.interactive = False

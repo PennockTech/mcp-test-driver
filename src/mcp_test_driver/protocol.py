@@ -100,6 +100,10 @@ class ServerState:
     server_info: JsonObject = field(default_factory=dict)
     capabilities: JsonObject = field(default_factory=dict)
     instructions: str | None = None
+    # The whole response of the last successful handshake (initialize or server/discover),
+    # and its method: $0 at the prompt (decision 0024).
+    handshake: JsonObject | None = None
+    handshake_method: str = ""
     # How the transport/era/version were chosen, for the start-up report.
     how_chosen: list[str] = field(default_factory=list)
     initialized: bool = False
@@ -601,6 +605,7 @@ class McpSession:
         if not isinstance(result, dict):
             raise ConnectionError("Server returned invalid initialize response")
         self._absorb_initialize(result, offer)
+        self.state.handshake, self.state.handshake_method = resp, "initialize"
         self.notify("notifications/initialized")
         self.state.mark_connected()
         return result

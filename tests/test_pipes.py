@@ -44,7 +44,7 @@ class TestAtThePrompt:
         assert capfd.readouterr().out.strip() == '"hi"'
         r.handle_line("/result | cat")
         assert json.loads(capfd.readouterr().out)["result"]["content"][0]["type"] == "text"
-        r.handle_line("/result show $1 1 | cat")
+        r.handle_line("/result show $1 0 | cat")
         assert json.loads(capfd.readouterr().out) == {"text": "hi"}
         assert r.failures == 0
 

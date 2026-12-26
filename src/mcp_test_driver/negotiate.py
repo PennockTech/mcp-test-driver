@@ -227,6 +227,7 @@ def probe_stateless(session: McpSession, opts: ConnectOptions) -> _Probe:
                     "basic/versioning",
                 )
             session.adopt_stateless(chosen, result, note)
+            session.state.handshake, session.state.handshake_method = resp, "server/discover"
             session._observe_result("server/discover", resp)
             return _Probe(True, "")
         code = err.get("code")

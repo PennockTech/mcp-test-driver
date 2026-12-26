@@ -94,6 +94,11 @@ A mistake in the declaration is a `TypeError` at import that points here.
      `sanitize()` or `safe_json()`.
    - Sizes in output say "octets" (or "characters" for text), never
      "bytes".
+   - A number the user types or sees as an index (a block, a message,
+     an icon, a choice) counts from 0, and a negative one counts back
+     from the last, so `-1` is the newest (decision 0024).  Take it with
+     `whole_number` or your own check that allows negatives;
+     `positive_number` is only for counts, as in `/trace list n`.
    - Never refuse because the negotiated revision lacks the method.  Send
      it; the session records a note.  Use `repl.session.spec` only to
      choose a default mechanism.
