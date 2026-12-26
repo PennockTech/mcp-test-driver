@@ -17,7 +17,7 @@ from .commands.base import USAGE_WIDTH
 from .color import bold, cyan_out, dim, green, red, yellow
 from .messages import JsonObject, as_obj
 from .sanitize import safe_json, sanitize, sanitize_any
-from .topics import ALL, INDEX, TOPICS, Topic
+from .topics import ALL, INDEX, TOPICS, Topic, find_topic
 from .values import MCP
 
 if TYPE_CHECKING:
@@ -162,7 +162,8 @@ def show_topic_help(topic: Topic) -> None:
         if cmd.subcommands:
             for line in textwrap.wrap(", ".join(cmd.subcommands), max(text_width() - _COL, 20)):
                 print(" " * _COL + dim(line))
-    print(dim(f"\n  How to type one: /help {cmds[0].name}\n"))
+    print(dim(f"\n  How to type one: /help {cmds[0].name}"))
+    print(dim(f"  See also: {', '.join(f'/help {t}' for t in topic.see)}\n"))
 
 
 def show_topics() -> None:
@@ -334,7 +335,7 @@ def show_context_help_for(state: CompletionState, text: str) -> None:
         pass
     elif _is_tool_line(state, text):
         _show_tool_line_help(state, parts)
-        if len(parts) == 1 and (first in TOPICS or first in (ALL, INDEX)):
+        if len(parts) == 1 and (find_topic(first) or first in (ALL, INDEX)):
             print(dim(f"  There is a help topic called {first} too: /help {_TOPIC} {first}"))
     elif len(parts) == 1 and _show_named_topic(first):
         pass
@@ -351,7 +352,7 @@ def _show_named_topic(name: str) -> bool:
     if name.lower() == INDEX:
         show_topics()
         return True
-    topic = TOPICS.get(name.lower())
+    topic = find_topic(name)
     if topic is not None:
         show_topic_help(topic)
     return topic is not None
@@ -407,6 +408,14 @@ def unknown_command(word: str) -> str:
     return f"Unknown command: {sanitize(word)}\n" + dim(f'{hint}Type "/help" for the topics.')
 
 
+def unknown_tool(name: str) -> str:
+    """The error for a tool that does not exist: `help` or `?` was probably meant for us."""
+    line = commands.unalias(commands.BUILTIN_PREFIX + name.lower())
+    cmd = commands.resolve(line.split()[0])
+    hint = f"Did you mean {cmd.name if line.split()[1:] == [] else line}?  " if cmd is not None else ""
+    return f"Unknown tool '{sanitize(name)}'. " + dim(f"{hint}(type '/list' to see tools)")
+
+
 # ── search ─────────────────────────────────────────────────────────────
 
 _STOP = frozenset("a an and any are as at by can do does for from get how i in is it me my of on or see show that the "
@@ -434,7 +443,7 @@ def _words(text: str) -> set[str]:
 def _entries() -> list[Entry]:
     """Topics, commands, subcommands and $MCP fields.  A hidden alias counts as a name, but what
     is shown is always the current one."""
-    out = [Entry(f"/help {t.name}", t.summary, t.name, " ".join([t.also, *(m for _, m in t.forms)]))
+    out = [Entry(f"/help {t.name}", t.summary, " ".join([t.name, *t.aliases]), " ".join([t.also, *(m for _, m in t.forms)]))
            for t in TOPICS.values()]
     for c in commands.REGISTRY.values():
         out.append(Entry(c.name, c.summary, " ".join([c.name, *c.aliases, *c.hidden_aliases]), c.also))

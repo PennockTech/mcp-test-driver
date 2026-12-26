@@ -19,10 +19,14 @@ class Topic:
     name: str
     # A short sentence on what the topic covers: its line in `/help topics`, on its own page and in Tab.
     summary: str
+    # Related topics, for "See also".
+    see: tuple[str, ...]
     # What to show under the title in the panels, when commands are not the whole story.
     panel: str = ""
     # What can be typed that is not a command, each with what it does.  TOOL stands for a tool's name.
     forms: tuple[tuple[str, str], ...] = ()
+    # Other names that open it, as `/help tools`; a real topic, tool or command wins.
+    aliases: tuple[str, ...] = ()
     # Commands to show first; the rest follow in alphabetical order.
     lead: tuple[str, ...] = ()
     # Other words people may search for; never shown.
@@ -41,6 +45,7 @@ INDEX = "topics"
 TOPICS: dict[str, Topic] = {t.name: t for t in (
     Topic(
         "calling", "Call the server's tools: arguments, listing them, tasks.",
+        see=("results", "server"), aliases=("tools", "tool"),
         panel="TOOL key=val",
         forms=(
             ("TOOL", "call it with no arguments"),
@@ -55,6 +60,7 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
     ),
     Topic(
         "results", "Look back at responses, and reuse values from them with $.",
+        see=("calling", "protocol"), aliases=("variables",),
         panel="$  $3  $name  $ | jq .",
         forms=(
             ("$", "the latest result; every response gets a number"),
@@ -70,13 +76,27 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
         also="list all so far response answer output previous earlier variable reference pipe next page",
     ),
     Topic("resources", "Read, save and watch resources; also skills and apps.",
+          see=("prompts", "results"),
           lead=("/resource", "/read", "/templates", "/subscribe", "/unsubscribe"), also="file uri watch"),
-    Topic("prompts", "List and fetch the server's prompts; complete arguments.", lead=("/prompts", "/prompt")),
-    Topic("server", "See what the server is and offers; ping it, listen to it.", lead=("/info", "/features", "/discover", "/server-card", "/icon", "/ping")),
-    Topic("checks", "Test how the server behaves, and list the problems found.", lead=("/check", "/probe", "/matrix"),
+    Topic("prompts", "List and fetch the server's prompts; complete arguments.",
+          see=("calling", "resources"), lead=("/prompts", "/prompt")),
+    Topic("server", "See what the server is and offers; ping it, listen to it.",
+          see=("checks", "client"), lead=("/info", "/features", "/discover", "/server-card", "/icon", "/ping")),
+    Topic("checks", "Test how the server behaves, and list the problems found.",
+          see=("server", "protocol"), aliases=("diagnostics",), lead=("/check", "/probe", "/matrix"),
           also="conformance diagnose problem error warning"),
-    Topic("client", "Choose which capabilities we declare to the server.", lead=("/client", "/roots", "/sampling", "/elicitation"), also="capability"),
-    Topic("protocol", "Trace the JSON-RPC traffic, and send your own messages.", lead=("/trace", "/send", "/notify", "/raw"),
+    Topic("client", "Choose which capabilities we declare to the server.",
+          see=("server", "session"), aliases=("capabilities",),
+          lead=("/client", "/roots", "/sampling", "/elicitation"), also="capability"),
+    Topic("protocol", "Trace the JSON-RPC traffic, and send your own messages.",
+          see=("results", "checks"), lead=("/trace", "/send", "/notify", "/raw"),
           also="message wire debug"),
-    Topic("session", "Log in, reconnect, refresh the lists, leave.", lead=("/auth", "/reconnect")),
+    Topic("session", "Log in, reconnect, refresh the lists, leave.",
+          see=("client", "server"), lead=("/auth", "/reconnect")),
 )}
+
+
+def find_topic(name: str) -> Topic | None:
+    """A topic by its name or another name for it, in any case."""
+    name = name.lower()
+    return TOPICS.get(name) or next((t for t in TOPICS.values() if name in t.aliases), None)

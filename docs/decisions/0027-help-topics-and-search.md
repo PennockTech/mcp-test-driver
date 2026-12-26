@@ -26,6 +26,10 @@ far") but not the command's name had no way to find it.
   that the summary lacks go in `also=`; they are never shown.
 - What no command declares (tool calls, `$` references) is written once,
   in `topics.py`, and a test types every form at the prompt.
+- A topic may have other names (`/help tools` opens `calling`); Tab offers
+  only its own.  Each page names related topics.
+- A builtin typed without its slash (`help`, `?`) is an unknown tool, and
+  the error names the command.
 - A server's tool wins over a topic of the same name, with a line saying
   so; `/help topic NAME` always reaches the topic.  Tool text is
   sanitized (0004) and listed apart from ours.

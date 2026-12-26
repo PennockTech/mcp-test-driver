@@ -15,7 +15,7 @@ import pytest
 from mcp_test_driver import commands, helptext
 from mcp_test_driver.completion import CompletionState, make_completer
 from mcp_test_driver.sanitize import sanitize
-from mcp_test_driver.topics import TOPICS, Topic
+from mcp_test_driver.topics import TOPICS, Topic, find_topic
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (a fixture)
 
 TOOLS = [
@@ -86,7 +86,7 @@ class TestTopics:
     def test_a_topic_needs_a_sentence(self) -> None:
         for summary in ("", "not a sentence"):
             with pytest.raises(ValueError, match="'x': summary must be a short sentence"):
-                Topic("x", summary)
+                Topic("x", summary, see=())
 
     def test_a_tool_called_topics_does_not_hide_the_page(self, capsys: pytest.CaptureFixture[str]) -> None:
         state = CompletionState.from_tools([{"name": "topics", "description": "A tool"}])
@@ -104,6 +104,19 @@ class TestTopics:
             for c in commands.in_group(t.name):
                 assert f"  {c.name}" in out
                 assert ", ".join(c.subcommands) in out
+
+    def test_other_names_open_a_topic(self, capsys: pytest.CaptureFixture[str]) -> None:
+        assert help_for(capsys, "tools") == help_for(capsys, "topic Tool") == help_for(capsys, "calling")
+        for t in TOPICS.values():
+            for alias in t.aliases:
+                assert alias not in TOPICS and commands.resolve(f"/{alias}") is None, alias
+                assert find_topic(alias) is t
+                assert alias not in TestRestoreAndTab.tab("/help ")
+
+    def test_every_topic_names_related_ones(self, capsys: pytest.CaptureFixture[str]) -> None:
+        for t in TOPICS.values():
+            assert t.see and set(t.see) <= set(TOPICS) - {t.name}, t.name
+        assert "See also: /help calling, /help protocol" in help_for(capsys, "results")
 
     def test_results_topic_lists_the_mcp_fields(self, capsys: pytest.CaptureFixture[str]) -> None:
         for text in ("results", "Results", "topic results", "$MCP.RESULTS", "$x.foo"):
@@ -155,6 +168,24 @@ class TestNames:
         assert "Unknown command: /resuls" in out and "Did you mean /result" in out and r.failures == 1
         r.handle_line("/zzz")
         assert "Did you mean" not in capsys.readouterr().out
+
+
+    def test_a_command_typed_without_its_slash(self, make_repl: ReplFactory,  # noqa: F811
+                                               capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl()
+        for typed, meant in (("help", "/help"), ("?", "/help"), ("help me", "/help"), ("Quit", "/quit"),
+                             ("results", "/result list"), ("resources", "/resource")):
+            r.handle_line(typed)
+            assert f"Did you mean {meant}?" in capsys.readouterr().out, typed
+        r.handle_line("nonesuch")
+        assert "Did you mean" not in capsys.readouterr().out
+        assert r.failures == 7
+
+    def test_a_tool_called_help_is_called(self, make_repl: ReplFactory,  # noqa: F811
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"tools": [{"name": "help", "description": "d", "inputSchema": {"type": "object"}}]})
+        r.handle_line("help")
+        assert "Did you mean" not in capsys.readouterr().out and r.failures == 0
 
 
 class TestWidth:

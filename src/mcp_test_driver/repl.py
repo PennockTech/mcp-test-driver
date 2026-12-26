@@ -18,7 +18,7 @@ from .completion import (
 )
 from .diagnostics import Level, print_findings
 from .fetch import JsonFetcher
-from .helptext import text_width, unknown_command
+from .helptext import text_width, unknown_command, unknown_tool
 from .lineinput import read_line
 from .net import NetConfig
 from .parse import parse_args
@@ -443,7 +443,7 @@ class Repl:
     def invoke_tool(self, name: str, rest: str) -> None:
         state = self.cache.completion
         if name not in state.tool_names:
-            raise commands.CommandError(f"Unknown tool '{sanitize(name)}'. " + dim("(type '/list' to see tools)"))
+            raise commands.CommandError(unknown_tool(name))
         try:
             arguments = parse_args(rest)
         except (json.JSONDecodeError, ValueError) as exc:
