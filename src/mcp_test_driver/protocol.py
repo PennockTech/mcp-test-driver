@@ -200,6 +200,9 @@ class McpSession:
         # IDs the user chose in /raw; ours skip them so none is ever reused.
         self._reserved: set[Any] = set()
         self._abandoned: set[Any] = set()
+        # Called often while a response is awaited, for a command that takes keys meanwhile.
+        # It may raise KeyboardInterrupt, which cancels the request.
+        self.while_waiting: Callable[[], object] | None = None
         # Those of them that notifications came for afterwards, which is said once for each.
         self._still_sending: set[int | str] = set()
         self.handler_registry = HandlerRegistry()
@@ -421,7 +424,8 @@ class McpSession:
 
     def wait_for(self, req_id: Any, *, timeout: float | None = None) -> JsonObject:
         while True:
-            msg = self.receive(timeout)
+            msg = self.receive(timeout) if self.while_waiting is None else \
+                self._receive_in_steps(self.while_waiting, self.transport.timeout if timeout is None else timeout)
             if (
                 classify(msg) == Kind.RESPONSE
                 and isinstance(msg, dict)
@@ -430,6 +434,16 @@ class McpSession:
                 self._observe_response(msg)
                 return msg
             self.handle_incoming(msg)
+
+    def _receive_in_steps(self, between: Callable[[], object], timeout: float) -> JsonValue:
+        deadline = time.monotonic() + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            between()
+            try:
+                return self.receive(min(remaining, _TICK))
+            except ReceiveTimeout:
+                continue
+        raise ReceiveTimeout(f"Server did not respond within {timeout:g}s")
 
     def receive(self, timeout: float | None = None) -> JsonValue:
         """The transport's next message; if the connection is gone, so are the open requests."""

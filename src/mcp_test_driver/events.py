@@ -57,6 +57,7 @@ CONTROL_MESSAGES = 50  # kept to be traced
 # Our own pace: the spec's floor between polls, and how long a poll may hold up the prompt.
 MIN_POLL_SECS = 1.0
 MAX_RETRY_SECS = 60.0
+PAUSED_REPORT_SECS = 10.0  # between reports while /event watch is paused, so that the screen keeps still
 POLL_TIMEOUT = 10.0
 
 LIMITS_HELP = (
@@ -637,13 +638,19 @@ class EventHub:
         print(f"{bold(f'event {sub.number}')}  {name}  {dim(when)}  {dim('id ' + event_id)}{dim(note)}")
         print("  " + cut(safe_json(o.get("data"), indent=None), PAYLOAD_OCTETS))
 
-    def report(self, sub: Subscription) -> None:
-        """Say what was left out since the last report, each kind with its count and its limit."""
+    def report(self, sub: Subscription) -> bool:
+        """Say what was left out since the last report, each kind with its count and its limit.
+
+        Whether there was anything to say."""
         c, errors, gaps = sub.snapshot()
         old = sub.reported
         sub.reported = _Reported(c, errors, gaps)
 
+        said = False
+
         def say(text: str) -> None:
+            nonlocal said
+            said = True
             print(yellow(f"event {sub.number}: {text}"))
 
         if n := c.not_shown - old.counts.not_shown:
@@ -664,6 +671,8 @@ class EventHub:
             say((f"{n} errors, the last: " if n > 1 else "error: ") + sanitize(error_line(sub.last_error)))
         if sub.sampling is not None and c.sampled_out != old.counts.sampled_out:
             print(dim(f"event {sub.number}: {sub.sampling_line()}"))
+            said = True
+        return said
 
     def _end_those_over(self) -> None:
         for sub in self.active:
@@ -673,20 +682,41 @@ class EventHub:
             if sub.stopping is not None and not sub.counts.waiting:
                 self._finish(sub)
 
-    def watch(self, secs: float | None, tick: Callable[[], None]) -> None:
-        """Show events live, for a while or until none is subscribed to.  Ctrl-C is the caller's."""
+    def _say_pause(self, paused: bool) -> int:
+        """Say that showing has stopped or goes on; how many events waited."""
+        if paused:
+            print(yellow(f"Paused.  Up to {QUEUE_EVENTS:,} events or {human_size(QUEUE_OCTETS)} wait meanwhile; "
+                         "space goes on, any other key stops."))
+            return 0
+        waiting = sum(sub.counts.waiting for sub in self.active)
+        print(yellow(f"Going on, with {_events(waiting)} that waited"
+                     + (f", {WATCH_EVENTS} a second." if waiting > WATCH_EVENTS else ".")))
+        return waiting
+
+    def watch(self, secs: float | None, tick: Callable[[], None], is_paused: Callable[[], bool]) -> None:
+        """Show events live, for a while or until none is subscribed to.  Keys and Ctrl-C are the caller's."""
         end = math.inf if secs is None else time.monotonic() + secs
         second, room = -math.inf, 0
+        paused, quiet_until = False, -math.inf
+        owed = 0  # events that waited during a pause: these are all shown, however many a second come now
         self.printing = WATCH_LIMIT
         try:
             while self.active and (now := time.monotonic()) < end:
+                if is_paused() is not paused:
+                    paused = not paused
+                    if not paused:
+                        self.poll_due(POLL_PAGES)  # these waited at the server
+                    owed, quiet_until = self._say_pause(paused), -math.inf
                 if now >= second + 1:
-                    for sub in self.active:
-                        self.report(sub)
                     second, room = now, WATCH_EVENTS
-                self.poll_due(1)
-                room -= self.show(room)
-                if room <= 0:
+                    if now >= quiet_until and any([self.report(sub) for sub in self.active]) and paused:
+                        quiet_until = now + PAUSED_REPORT_SECS
+                if not paused:
+                    self.poll_due(1)
+                    shown = self.show(room)
+                    room -= shown
+                    owed = max(owed - shown, 0) if room <= 0 else 0  # room left: nothing waits
+                if room <= 0 and not owed and not paused:
                     for sub in self.active:
                         sub.leave_the_rest()
                 self._end_those_over()

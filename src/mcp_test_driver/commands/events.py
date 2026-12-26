@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING, cast
 
 from ..color import bold, colour_json, dim, yellow
@@ -20,6 +19,7 @@ from ..events import (
     Subscription,
     error_line,
 )
+from ..lineinput import Keys, keys
 from ..messages import JsonObject, as_obj
 from ..protocol import McpError, RequestCancelled, error_from
 from ..render import human_duration, human_size
@@ -233,21 +233,49 @@ def _seconds(word: str) -> float:
 
 
 class EventWatch(Command, parent=Event, name="watch",
-                 summary="show events live, until Ctrl-C or for some seconds; the subscriptions stay"):
+                 summary="show events live, until a key stops it or for some seconds; the subscriptions stay"):
     params = (Param("secs", convert=_seconds, optional=True),)
+    notes = ("Space pauses and goes on again: events wait meanwhile, up to the limits.  "
+             "Any other character, Enter or Ctrl-C stops.")
 
     def run(self, repl: Repl, a: Args) -> None:
         hub = repl.events
         if not hub.active:
             raise CommandError("No subscriptions to watch; /event subscribe makes one.")
         secs = cast("float | None", a.value("secs"))
-        print(dim(f"Watching {'until Ctrl-C' if secs is None else f'for {secs:g}s (Ctrl-C to stop)'}; "
-                  f"at most {WATCH_EVENTS} events a second are shown..."))
-        tick: Callable[[], None] = lambda: repl.session.serve_until(lambda: False, 0.1)  # noqa: E731
+        # A server that we started shares our terminal, and would get the signal of a Ctrl-C.
+        with keys(take_interrupt=repl.session.transport.kind == "stdio") as k:
+            how = "Ctrl-C to stop" if k is None else "space pauses, any other key stops"
+            print(dim(f"Watching{'' if secs is None else f' for {secs:g}s'} ({how}); "
+                      f"at most {WATCH_EVENTS} events a second are shown..."))
+            _watch(repl, secs, k)
+
+
+def _watch(repl: Repl, secs: float | None, k: Keys | None) -> None:
+    session = repl.session
+    paused = False
+
+    def look() -> bool:
+        """Act on the keys pressed.  False always: it is no reason for serve_until() to end."""
+        nonlocal paused
         try:
-            hub.watch(secs, tick)
-        except (KeyboardInterrupt, RequestCancelled):
-            print()
+            pressed = k.pressed() if k is not None else ""
+        except EOFError:
+            raise KeyboardInterrupt from None
+        for key in pressed:
+            if key == " ":
+                paused = not paused
+            elif key.isprintable() or key in "\r\n\x03\x04":
+                raise KeyboardInterrupt
+        return False
+
+    try:
+        session.while_waiting = look if k is not None else None
+        repl.events.watch(secs, lambda: session.serve_until(look, 0.1), lambda: paused)
+    except (KeyboardInterrupt, RequestCancelled):
+        print(dim("Stopped watching; the subscriptions stay.") if k is not None else "")
+    finally:
+        session.while_waiting = None
 
 
 def _which(word: str) -> int | None:

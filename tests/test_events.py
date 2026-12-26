@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ import pytest
 from mcp_test_driver import events
 from mcp_test_driver.completion import make_completer
 from mcp_test_driver.events import Sampling, Subscription, id_digest
+from mcp_test_driver.protocol import RequestCancelled
 from mcp_test_driver.repl import Repl
 from mcp_test_driver.tracelog import HISTORY
 from tests.conftest import read_log, wait_until
@@ -543,3 +545,57 @@ class TestSession:
         assert r.events.types
         r.handle_line("/listen 0.3 events")
         assert r.events.types is None and "unknown-notification" not in _codes(r)
+
+
+class TestPause:
+    @staticmethod
+    def _paused_while(r: Repl, count: int, secs: float) -> None:
+        """Watch, with `count` events coming during a pause of just over a second."""
+        r.handle_line("/event subscribe beat")
+        sub, start, sent = r.events.subscriptions[0], time.monotonic(), False
+
+        def tick() -> None:
+            nonlocal sent
+            if not sent:
+                sent = True
+                for i in range(count):
+                    sub.intake({"eventId": f"p{i}", "name": "beat", "data": {"n": i}}, 50)
+            time.sleep(0.05)
+
+        r.events.watch(secs, tick, lambda: time.monotonic() - start < 1.2)
+
+    def test_events_that_waited_are_all_shown(self, make_repl: ReplFactory, capsys: Capsys) -> None:  # noqa: F811
+        self._paused_while(make_repl(scenario()), 45, 4.5)
+        out = capsys.readouterr().out
+        before, _, after = out.partition("Going on, with 45 events that waited, 20 a second.")
+        assert "Paused.  Up to 1,000 events" in before and not _numbers(before)
+        assert _numbers(after) == list(range(45))
+        assert "not shown" not in after
+
+    def test_what_a_pause_drops_is_said_during_it(self, make_repl: ReplFactory, capsys: Capsys) -> None:  # noqa: F811
+        self._paused_while(make_repl(scenario()), 1007, 1.5)
+        during = capsys.readouterr().out.partition("Going on")[0]
+        assert during.count("event 0: 7 events dropped (limit: 1,000 events") == 1
+
+    def test_a_key_can_stop_a_request(self, make_repl: ReplFactory, log_path: Path) -> None:  # noqa: F811
+        r = make_repl(scenario(tools=[{"name": "stuck", "inputSchema": {"type": "object"}}],
+                               scripts={"stuck": [{"sleep": 5}]}))
+
+        def stop() -> None:
+            raise KeyboardInterrupt
+
+        r.session.while_waiting = stop
+        start = time.monotonic()
+        with pytest.raises(RequestCancelled):
+            r.session.send_request("tools/call", {"name": "stuck", "arguments": {}})
+        assert time.monotonic() - start < 3
+
+    def test_nothing_is_polled_during_a_pause(self, make_repl: ReplFactory, log_path: Path,  # noqa: F811
+                                              capsys: Capsys) -> None:
+        r = make_repl(scenario())
+        r.handle_line("/event subscribe --via=poll beat")
+        polls = [m for m in read_log(log_path) if m.get("method") == "events/poll"]
+        r.events.watch(1.5, lambda: time.sleep(0.05), lambda: True)
+        assert [m for m in read_log(log_path) if m.get("method") == "events/poll"] == polls
+        r.events.watch(0.3, lambda: time.sleep(0.05), lambda: False)
+        assert len([m for m in read_log(log_path) if m.get("method") == "events/poll"]) == len(polls) + 1

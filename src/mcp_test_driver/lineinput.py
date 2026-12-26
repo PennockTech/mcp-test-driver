@@ -1,6 +1,6 @@
 # Copyright 2026 Phil Pennock — see LICENSE file.
 
-"""Reading a line from the user, across Ctrl-Z and `fg`.
+"""Reading from the user, a line or a key at a time, across Ctrl-Z and `fg`.
 
 Python turns readline's own signal handling off, so nothing puts the
 terminal back into readline's mode after a stop: the shell leaves it in line
@@ -11,13 +11,21 @@ set the mode again, so a stop or a resume during a prompt abandons the
 
 The handlers are installed only while a prompt is open.  At any other time
 the terminal is not in readline's mode and the default actions are right.
+
+`keys()` is for a command that shows things live and takes single keys
+meanwhile.  Its terminal mode must not outlast it, a stop, or a prompt that
+opens in between because the server asks something.
 """
 
 from __future__ import annotations
 
+import errno
 import os
+import re
+import select
 import signal
 import sys
+import termios
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -54,7 +62,7 @@ def _job_signals_raise() -> Generator[None]:
         nonlocal armed
         # Raise only out of input() itself.  In a readline callback (the completer, the hook
         # that puts text back) Python discards the exception and the callback is cut short.
-        if armed and frame is not None and frame.f_code is read_line.__code__:
+        if armed and frame is not None and frame.f_code is _read_line.__code__:
             armed = False  # a second signal must not interrupt the clean-up
             raise _JobSignal(signum, current_input())
 
@@ -71,6 +79,13 @@ def _job_signals_raise() -> Generator[None]:
             signal.signal(s, signal.SIG_DFL)
 
 
+def _in_foreground() -> bool:
+    try:
+        return os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()
+    except OSError:  # not our controlling terminal, so no job control
+        return True
+
+
 def _wait_for_foreground() -> None:
     """Stop, as a background job reading the terminal does, until in the foreground.
 
@@ -79,10 +94,7 @@ def _wait_for_foreground() -> None:
     """
     # Bounded because the kernel ignores the stop when no shell is left to resume us.
     for _ in range(10):
-        try:
-            if os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp():
-                return
-        except OSError:  # not our controlling terminal, so no job control
+        if _in_foreground():
             return
         signal.raise_signal(signal.SIGTTIN)
 
@@ -94,6 +106,11 @@ def read_line(prompt: str, on_resume: Callable[[], str] | None = None) -> str:
     """
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return input(prompt)
+    with _no_keys():
+        return _read_line(prompt, on_resume)
+
+
+def _read_line(prompt: str, on_resume: Callable[[], str] | None) -> str:
     from .completion import schedule_restore_input
 
     resumed = False
@@ -114,3 +131,124 @@ def read_line(prompt: str, on_resume: Callable[[], str] | None = None) -> str:
             sys.stdout.write("\r")
             sys.stdout.flush()
             resumed = True
+
+
+# ── single keys ────────────────────────────────────────────────────────
+
+# What an arrow or function key, or Alt with a key, sends.  Without its end if that is still to come.
+_ESCAPE = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*(?P<csi>[@-~])?|O(?P<ss3>.)?|(?P<alt>.))?", re.DOTALL)
+_ESCAPE_SECS = 0.05  # for the rest of one to arrive
+
+_open_keys: Keys | None = None
+
+
+class Keys:
+    """The terminal, giving each key as it is pressed and echoing none.  Made by keys()."""
+
+    def __init__(self, *, take_interrupt: bool) -> None:
+        self._fd = sys.stdin.fileno()
+        self._saved = termios.tcgetattr(self._fd)
+        self._take_interrupt = take_interrupt
+        self._signals: list[signal.Signals] = []
+        self._on = False
+
+    def pressed(self) -> str:
+        """The keys pressed since the last call, without those that send an escape sequence."""
+        data = self._read(0)
+        while (tail := data.rfind(b"\x1b")) >= 0 and (m := _ESCAPE.match(data, tail)) \
+                and m.lastgroup is None and (more := self._read(_ESCAPE_SECS)):
+            data += more
+        return _ESCAPE.sub(b"", data).decode(errors="replace")
+
+    def _read(self, secs: float) -> bytes:
+        if not select.select([self._fd], [], [], secs)[0]:
+            return b""
+        try:
+            data = os.read(self._fd, 1024)
+        except OSError:
+            data = b""
+        if not data:  # readable but empty: the terminal has gone, as at Ctrl-D
+            raise EOFError
+        return data
+
+    def start(self) -> None:
+        _wait_for_foreground()
+        self._on = True
+        # A signal the parent ignores stays ignored (a shell without job control).
+        self._signals = [s for s in (signal.SIGTSTP, signal.SIGCONT) if signal.getsignal(s) is signal.SIG_DFL]
+        for s in self._signals:
+            signal.signal(s, self._on_job_signal)
+        self._set_mode()
+
+    def finish(self) -> None:
+        """Give the terminal back as it was.  Keys not looked at yet are not meant for the prompt."""
+        self._on = False
+        self._set_mode()
+        for s in self._signals:
+            signal.signal(s, signal.SIG_DFL)
+        termios.tcflush(self._fd, termios.TCIFLUSH)
+
+    def _on_job_signal(self, signum: int, frame: FrameType | None) -> None:
+        if signum == signal.SIGTSTP:
+            on, self._on = self._on, False
+            self._set_mode()  # the shell gets it as it was
+            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+            signal.raise_signal(signal.SIGTSTP)  # stops here until resumed
+            signal.signal(signal.SIGTSTP, self._on_job_signal)
+            self._on = on
+        # SIGSTOP cannot be caught, so on SIGCONT too: the shell may have changed the mode since.
+        if self._on:
+            _wait_for_foreground()
+            self._set_mode()
+
+    def _set_mode(self) -> None:
+        iflag, oflag, cflag, lflag, ispeed, ospeed, cc = self._saved
+        if self._on:
+            lflag &= ~(termios.ICANON | termios.ECHO)
+            cc = list(cc)
+            cc[termios.VMIN], cc[termios.VTIME] = 1, 0
+            if self._take_interrupt:
+                cc[termios.VINTR] = bytes([os.fpathconf(self._fd, "PC_VDISABLE") & 0xFF])
+        mode = [iflag, oflag, cflag, lflag, ispeed, ospeed, cc]
+        while True:
+            try:
+                termios.tcsetattr(self._fd, termios.TCSANOW, mode)
+                return
+            except termios.error as e:
+                if e.args[0] != errno.EINTR:
+                    return  # the terminal has gone; there is nothing to put right
+
+
+@contextmanager
+def keys(*, take_interrupt: bool) -> Generator[Keys | None]:
+    """Take single keys from the terminal for a while; None if standard input is not ours to read.
+
+    take_interrupt makes Ctrl-C a key like any other.  Otherwise the terminal turns it into a
+    signal for every process in the foreground, which includes a server we started.
+    """
+    global _open_keys
+    if not (sys.stdin.isatty() and _in_foreground()):
+        yield None
+        return
+    k = Keys(take_interrupt=take_interrupt)
+    try:
+        _open_keys = k
+        k.start()
+        yield k
+    finally:
+        _open_keys = None
+        k.finish()
+
+
+@contextmanager
+def _no_keys() -> Generator[None]:
+    """A prompt while keys() is in use needs the terminal's own mode, and Ctrl-C as a signal."""
+    k = _open_keys
+    if k is None:
+        yield
+        return
+    k.finish()
+    try:
+        yield
+    finally:
+        k.start()

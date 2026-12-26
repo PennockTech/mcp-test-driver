@@ -18,10 +18,12 @@ a diagnostic tool that drops messages quietly misleads: people would take
   the constants at the top of `events.py`.
 - **Nobody is surprised.**  Whatever a limit leaves out is said with its
   count and that limit: before the next prompt, or within a second in
-  `/event watch`.  Every event received is counted as exactly one of
-  shown, waiting, not shown, dropped, too big, repeated or sampled out,
-  and `/event status` shows the totals.  `/event subscribe`, `/help
-  /event` and the user guide say beforehand that there are limits.
+  `/event watch`.  While that is paused, the first is said within a
+  second and later ones every 10 seconds, so that the screen can be
+  read.  Every event received is counted as exactly one of shown,
+  waiting, not shown, dropped, too big, repeated or sampled out, and
+  `/event status` shows the totals.  `/event subscribe`, `/help /event`
+  and the user guide say beforehand that there are limits.
 - A subscription that ends says why, and gives the command that goes on
   from its cursor, or says that none can.
 - Sampling (`--sample=2%`) is by event ID, not by chance: 56 bits of the

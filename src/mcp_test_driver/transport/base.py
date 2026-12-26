@@ -120,6 +120,7 @@ class Transport(Protocol):
     trace: bool
     wire: WireProfile
     kind: TransportKind
+    timeout: float  # seconds receive() waits unless told otherwise
     # How OAuth answers a challenge (HTTP only; always None on stdio).
     auth: AuthProvider | None
     # Batches received, for diagnostics.

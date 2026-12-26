@@ -256,9 +256,13 @@ systems with:** use a client made for that, which may not drop events.
   counts say `kept 3 of 412 received (sampling 2%)`.
 - `--limit=EVENTS` and `--limit-size=SIZE` end the subscription after that
   much; by default there is no end.
-- Ctrl-C ends `/event watch` and leaves the subscriptions.  But a terminal
-  sends Ctrl-C to a stdio server too, and one that quits on it takes its
-  subscriptions along; `/event watch 30` stops by itself.
+- In `/event watch`, space pauses the display and space again goes on.
+  Events wait meanwhile, up to the limits above, and are then shown at 20 a
+  second.  Nothing is polled during a pause.  Any other character, Enter or Ctrl-C stops the watch, and the
+  subscriptions stay.  `/event watch 30` stops by itself, paused or not.
+- Elsewhere Ctrl-C also reaches a stdio server, because the terminal sends it
+  to every program in the foreground.  A server that quits on it takes its
+  subscriptions along.
 - When a subscription ends, whoever ended it, the driver says why and
   gives the command that goes on from the last event, if the server gave
   a cursor.  It is not opened again by itself.
