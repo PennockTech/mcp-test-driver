@@ -120,8 +120,13 @@ A mistake in the declaration is a `TypeError` at import that points here.
    document it in the docstring.  `tests/test_commands.py` already checks
    every registered command's usage, errors and grammar.
 
-6. **Docs:** `/help` is the command reference; nothing else lists
-   commands.  Mention the command in `docs/user-guide.md` only if it
+6. **Docs:** `/help` is the command reference, built from the
+   declarations; nothing else lists commands.  `src/mcp_test_driver/topics.py`
+   holds only what no declaration can: a topic's `lead` (the commands it
+   shows first, when the new one should be among them) and its `forms`,
+   lines that are not commands (`$3`, `TOOL key=val`), which
+   `tests/test_helptext.py` types at the prompt.  Check the page with
+   `/help <topic>` and the search with `/help <word>`.  Mention the command in `docs/user-guide.md` only if it
    introduces a capability worth a sentence there, and update the Driver
    column of `docs/mcp-feature-matrix.md` if it adds support for a spec
    feature.
