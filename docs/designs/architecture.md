@@ -11,7 +11,7 @@ src/mcp_test_driver/
   repl.py        the interactive loop, SessionCache (lists), task following
   commands/      builtin /commands: base.py (Command, grammar, registry), one module per area
   completion.py  readline tab-completion, help keybindings, ReadlineModule Protocol
-  lineinput.py   read_line(), keys(): a line or single keys, across Ctrl-Z and fg
+  lineinput.py   the terminal: read_line(), keys(); across Ctrl-Z and fg
   helptext.py    /help: overview, topics, commands, tools, search
   topics.py      the help topics commands are grouped in
   protocol.py    McpSession: receive loop, per-revision framing, MRTR, dispatch
@@ -100,14 +100,21 @@ shows and reports on the main thread, before a prompt or in
 
 `/event watch` takes single keys through `lineinput.keys()`, which changes
 the terminal's mode and always puts it back: at the end, on Ctrl-Z, and
-around a prompt that a server's request opens.  On stdio it also makes
-Ctrl-C a key, since the signal would reach the server as well.
+around a prompt that a server's request opens.
 `McpSession.while_waiting` lets a key stop a request that is under way.
 
 One handler serves both eras: handshake-era server requests and the
 `inputRequests` of a 2026-07-28 `InputRequiredResult` (MRTR) go through
 the same registry.  The registry also derives the client capabilities the
 driver declares.
+
+## The terminal and a stdio server
+
+A stdio server has a session and a pseudo-terminal of its own, so Ctrl-C
+cancels our request and never reaches the server.  `transport/terminal.py`
+shows what the server writes there and, when it asks something, as ssh
+does for a password, passes keys to it until it has the answer
+([decision 0030](../decisions/0030-stdio-server-has-its-own-terminal.md)).
 
 ## Threads
 

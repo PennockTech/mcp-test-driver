@@ -10,6 +10,7 @@ import select
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -18,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import SAMPLE_TOOLS
+from tests.conftest import SAMPLE_TOOLS, read_log
 from tests.test_events import scenario
 from tests.test_subscriptions import STATELESS
 
@@ -32,6 +33,7 @@ class Terminal:
     def __init__(self) -> None:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)  # ignored if the tests run in the background
             os.environ.update(TERM="xterm", PS1="SHELL> ", NO_COLOR="1", BASH_SILENCE_DEPRECATION_WARNING="1")
             os.execv(str(BASH), ["bash", "--norc", "--noprofile", "-i"])
         self.seen = ""
@@ -153,7 +155,7 @@ SHOW_KEYS = """
 import readline
 import time
 from mcp_test_driver.lineinput import keys, read_line
-with keys(take_interrupt=True) as k:
+with keys() as k:
     print("READY", flush=True)
     seen = ""
     while "q" not in seen:
@@ -187,11 +189,11 @@ def _modes(term: Terminal) -> str:
 
 def _is_restored(term: Terminal) -> bool:
     modes = _modes(term)
-    return "intr = ^C" in modes and {"icanon", "echo"} <= set(modes.split())
+    return {"icanon", "echo"} <= set(modes.split())
 
 
 def test_keys_come_at_once_and_escape_sequences_never(key_reader: Terminal) -> None:
-    for sent, seen in (("x", "'x'"), ("\x03", "'\\x03'"), ("\x1b[Ay", "'y'"), ("\x1b[1;5Cz", "'z'"), ("\x1bOPw", "'w'")):
+    for sent, seen in (("x", "'x'"), ("\x04", "'\\x04'"), ("\x1b[Ay", "'y'"), ("\x1b[1;5Cz", "'z'"), ("\x1bOPw", "'w'")):
         key_reader.send(sent)
         assert key_reader.expect(seen).strip() == ""  # nothing else, and no echo
     # One that arrives in pieces, as over a slow link.
@@ -217,10 +219,10 @@ def test_keys_give_the_terminal_back_while_stopped(key_reader: Terminal, sig: si
         if sig == signal.SIGTSTP:
             assert _is_restored(key_reader)
         key_reader.send("fg\r")
-        key_reader.expect("\n")
+        key_reader.expect("keys.py\r\n")  # the shell names the job
         key_reader.settle()
-        key_reader.send("\x03")
-        key_reader.expect("'\\x03'")  # a key again
+        key_reader.send("e")
+        assert key_reader.expect("'e'") == ""  # a key again, and no echo
     key_reader.send("q")
     key_reader.expect("OVER")
     key_reader.expect("SHELL> ")
@@ -240,12 +242,12 @@ def test_a_prompt_during_keys_is_an_ordinary_one(key_reader: Terminal) -> None:
     key_reader.settle()
     key_reader.send("\x03")
     key_reader.expect("INTERRUPTED")
-    key_reader.send("\x03")
-    key_reader.expect("'\\x03'")
+    key_reader.send("e")
+    key_reader.expect("'e'")
 
 
 class TestEventWatch:
-    """The keys of /event watch, with a stdio server that dies of the signal Ctrl-C sends."""
+    """The keys of /event watch, with a stdio server that would die of SIGINT."""
 
     @pytest.fixture
     def watching(self, shell: Terminal, fake_stdio: Callable[[dict[str, Any]], list[str]]) -> Terminal:
@@ -311,3 +313,160 @@ class TestEventWatch:
         watching.expect("mcp> ")
         watching.send("/event status\r")
         watching.expect("push, over: Server closed its stdout")
+
+
+# ── Ctrl-C, and servers that use the terminal ──────────────────────────
+
+
+@pytest.fixture
+def slow(shell: Terminal, fake_stdio: Callable[[dict[str, Any]], list[str]], log_path: Path) -> Terminal:
+    """The driver on a server that would die of SIGINT, with a tool that takes a while."""
+    _start(shell, fake_stdio({
+        "versions": ["2025-11-25"], "log_path": str(log_path),
+        "tools": [{"name": n, "inputSchema": {"type": "object"}} for n in ("nap", "quick")],
+        "tool_scripts": {"nap": [{"sleep": 2}, {"reply": {"content": []}}],
+                         "quick": [{"reply": {"content": [{"type": "text", "text": "still here"}]}}]}}))
+    return shell
+
+
+@pytest.mark.parametrize("line", ["nap", "/listen 20"])
+def test_ctrl_c_stops_the_command_and_not_the_server(slow: Terminal, line: str, log_path: Path) -> None:
+    slow.send(line + "\r")
+    slow.expect("\n")
+    slow.settle()
+    start = time.monotonic()
+    slow.send("\x03")
+    slow.expect("mcp> ")
+    assert time.monotonic() - start < 1.5  # it does not wait for the server to agree
+    slow.send("quick\r")
+    slow.expect("still here")
+    cancelled = [m for m in read_log(log_path) if m.get("method") == "notifications/cancelled"]
+    assert len(cancelled) == (line == "nap")
+
+
+def test_lines_typed_during_a_request_are_kept(slow: Terminal) -> None:
+    slow.send("nap\r")
+    slow.settle()
+    slow.send("quick\n")
+    slow.expect("still here")
+
+
+class TestServerUsesTheTerminal:
+    """A server asks at its terminal, which is not ours."""
+
+    # Like ssh: echo off, ask, echo on.
+    PASSWORD = ('stty -echo </dev/tty; printf "Secret: " >/dev/tty; read x </dev/tty; stty echo </dev/tty; '
+                'echo "got $x" >&2; ')
+    NOTE = "The server asks at its terminal"
+
+    def _run(self, shell: Terminal, script: str, server: list[str], *options: str) -> None:
+        shell.send(shlex.join([sys.executable, "-m", "mcp_test_driver", "--no-trace", "-q", *options,
+                               "sh", "-c", script + 'exec "$@"', "sh", *server]) + "\r")
+        shell.expect("sh -c", timeout=5)
+        shell.expect("\n")
+
+    @pytest.fixture
+    def server(self, fake_stdio: Callable[[dict[str, Any]], list[str]]) -> list[str]:
+        return fake_stdio({"versions": ["2025-11-25"]})
+
+    @pytest.fixture
+    def asking(self, shell: Terminal, server: list[str]) -> Terminal:
+        self._run(shell, self.PASSWORD, server)
+        shell.expect(self.NOTE)
+        shell.expect("Secret: ")
+        shell.settle()
+        return shell
+
+    def test_it_gets_the_answer(self, asking: Terminal) -> None:
+        asking.send("hunter3\x7f2\n")  # its terminal has our erase key
+        assert "hunter" not in asking.expect("[server stderr] got ")
+        assert asking.expect("mcp> ").startswith("hunter2")
+        asking.send("/ping\r")
+        asking.expect("Pong")
+
+    def test_ctrl_c_ends_it_and_the_echo_is_back(self, asking: Terminal) -> None:
+        start = time.monotonic()
+        asking.send("\x03")
+        asking.expect("SHELL> ")
+        assert time.monotonic() - start < 2
+        assert _is_restored(asking)
+
+    def test_ctrl_z(self, asking: Terminal) -> None:
+        asking.send("hun")
+        asking.settle()  # Ctrl-Z makes a terminal forget what nobody has read
+        asking.send("\x1a")
+        asking.expect("SHELL> ")
+        assert _is_restored(asking)
+        asking.send("fg\r")
+        asking.expect("exec")
+        asking.settle()
+        asking.send("ter2\n")
+        asking.expect("got hunter2")
+        asking.expect("mcp> ")
+
+    def test_questions_with_echo_and_what_is_typed_ahead(self, shell: Terminal, server: list[str]) -> None:
+        self._run(shell, 'sleep 1; printf "New host\\nTrust \\033[31mit\\033[0m? " >/dev/tty; read x </dev/tty; '
+                         'sleep 0.5; printf "Sure? " >/dev/tty; read y </dev/tty; echo "got $x$y" >&2; sleep 1; ', server)
+        shell.send("/ping\n/pi")  # for the prompt, which is not there yet
+        shell.expect("[server terminal] New host")
+        shell.expect("Trust it? ")
+        shell.settle()
+        shell.send("yes\n")
+        assert shell.expect("Sure? ").replace("\r", "").strip() == "yes"
+        shell.settle()
+        shell.send("ok\n")
+        shell.expect("got yesok")
+        shell.expect("mcp> /ping")
+        shell.expect("Pong")
+        shell.expect("mcp> /pi")
+        shell.send("ng\r")
+        shell.expect("Pong")
+
+    def test_one_key_with_the_line_mode_off(self, shell: Terminal, server: list[str]) -> None:
+        self._run(shell, 'stty raw -echo </dev/tty; printf "Key? " >/dev/tty; x=$(dd bs=1 count=1 </dev/tty 2>/dev/null); '
+                         'stty sane </dev/tty; echo "got $x" >&2; ', server)
+        shell.expect("Key? ")
+        shell.settle()
+        shell.send("y")
+        shell.expect("got y")
+        shell.expect("mcp> ")
+
+    def test_silence_after_the_answer_runs_into_the_timeout(self, shell: Terminal, server: list[str]) -> None:
+        self._run(shell, 'printf "Secret: " >/dev/tty; stty -echo </dev/tty; read x </dev/tty; sleep 60; ', server,
+                  "--timeout", "2")
+        shell.expect("Secret: ")
+        time.sleep(3)  # the time the user takes does not count
+        shell.send("hunter2\n")
+        start = time.monotonic()
+        shell.expect("SHELL> ")
+        assert time.monotonic() - start < 14
+        assert _is_restored(shell)
+
+    def test_it_dies_with_the_echo_off(self, shell: Terminal, server: list[str]) -> None:
+        self._run(shell, 'stty -echo </dev/tty; echo "pid $$" >&2; printf "Secret: " >/dev/tty; read x </dev/tty; ', server)
+        for _ in range(2):  # it is started once more for initialize
+            shell.expect("pid ")
+            pid = int(shell.expect("\x1b").strip())
+            shell.settle()
+            os.kill(pid, signal.SIGKILL)
+        shell.expect("exit status -9")
+        shell.expect("SHELL> ")
+        assert _is_restored(shell)
+
+    def test_asked_while_we_are_at_the_prompt(self, shell: Terminal, server: list[str]) -> None:
+        self._run(shell, '(sleep 1.5; printf "Later? " >/dev/tty; read x </dev/tty; echo "got $x" >&2) <&- >&- & ', server)
+        shell.expect("mcp> ")
+        time.sleep(2)
+        shell.send("/help quit\r")
+        shell.expect("Later? ")
+        shell.settle()
+        shell.send("\x03")  # back to the prompt; the question stays
+        shell.expect("mcp> ")
+        shell.send("/ping\r")
+        shell.expect("Pong")
+
+    def test_without_a_terminal_there_is_none(self, server: list[str]) -> None:
+        script = 'if (: </dev/tty) 2>/dev/null; then echo "a terminal" >&2; else echo "no terminal" >&2; fi; exec "$@"'
+        done = subprocess.run([sys.executable, "-m", "mcp_test_driver", "-q", "--exec", "/ping", "sh", "-c", script, "sh",
+                               *server], capture_output=True, text=True, timeout=30, start_new_session=True)
+        assert done.returncode == 0 and "no terminal" in done.stderr + done.stdout

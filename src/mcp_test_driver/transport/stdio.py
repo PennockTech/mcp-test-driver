@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import select
+import signal
 import subprocess
 import threading
 import time
@@ -32,6 +33,7 @@ from .base import (
     trace_recv,
     trace_send,
 )
+from .terminal import ServerTerminal, start_server
 
 if TYPE_CHECKING:
     from ..net import NetConfig
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
 _STDERR_FLUSH_INTERVAL = 0.2
 # How many messages one poll() returns at most.
 _POLL_MESSAGES = 1000
+_STUCK = "Interrupted while the server was not reading its input; /reconnect starts it again"
 # How long to wait, after the server closes stdout, for its exit status.
 EOF_EXIT_GRACE = 1.0
 
@@ -63,6 +66,9 @@ class StdioTransport:
 
     Reads use select() on the raw stdout fd plus our own line buffer, so a
     timeout holds even if the server writes a partial line and stalls.
+
+    The server has a session and a terminal of its own (terminal.py), so that
+    Ctrl-C interrupts our wait and not the server.
     """
 
     kind: TransportKind = "stdio"
@@ -77,11 +83,13 @@ class StdioTransport:
         self.trace = True
         self.wire = WireProfile(sessions=False)
         self._proc: subprocess.Popen[bytes] | None = None
+        self._terminal: ServerTerminal | None = None
         self._stderr_thread: threading.Thread | None = None
         self._stderr_q: queue.Queue[str] = queue.Queue()
         self._buf = bytearray()
         self._discarding = False
         self._eof_told = False
+        self._stuck = False  # a write was interrupted, so its rest may be missing
         self._ready: deque[Any] = deque()
         # Counts batches received, for diagnostics.
         self.batches_received = 0
@@ -91,12 +99,7 @@ class StdioTransport:
 
     def _launch(self) -> None:
         try:
-            self._proc = subprocess.Popen(
-                self._command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
+            self._proc, self._terminal = start_server(self._command)
         except FileNotFoundError:
             raise TransportError(f"Command not found: {self._command[0]}") from None
         except PermissionError:
@@ -106,6 +109,7 @@ class StdioTransport:
         self._buf.clear()
         self._discarding = False
         self._eof_told = False
+        self._stuck = False
         self._ready.clear()
         if self._proc.stderr is not None:
             self._stderr_thread = threading.Thread(
@@ -153,25 +157,42 @@ class StdioTransport:
             return
         proc = self._proc
         self._proc = None
+        if self._stuck:
+            self._signal_group(proc, signal.SIGTERM)  # else closing its stdin could wait for ever
         if proc.stdin:
             try:
                 proc.stdin.close()
             except OSError:
                 pass
+        if self._terminal is not None and self._terminal.asking:
+            self._terminal.close()  # it waits for a user who will not answer
         # Spec shutdown sequence: close stdin, then SIGTERM, then SIGKILL.
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            proc.terminate()
+            self._signal_group(proc, signal.SIGTERM)
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                self._signal_group(proc, signal.SIGKILL)
                 proc.wait()
+        if self._terminal is not None:
+            self._terminal.close()
+            self._terminal = None
         if self._stderr_thread is not None:
             self._stderr_thread.join(timeout=1)
             self._stderr_thread = None
         self.flush_stderr()
+
+    @staticmethod
+    def _signal_group(proc: subprocess.Popen[bytes], sig: signal.Signals) -> None:
+        """Signal the server and what it started: a wrapper such as npx may not pass the signal on."""
+        if proc.poll() is None:  # else its number may be another's by now
+            try:
+                os.killpg(proc.pid, sig)
+                os.killpg(proc.pid, signal.SIGCONT)  # one that is stopped would not notice
+            except OSError:
+                pass
 
     def reconnect(self) -> None:
         eprint(bold_err("Restarting server process..."))
@@ -191,13 +212,7 @@ class StdioTransport:
         if proc is None or proc.stdin is None:
             raise TransportError("Not connected")
         trace_send(payload, show=self.trace)
-        try:
-            proc.stdin.write(_frame(payload))
-            proc.stdin.flush()
-        except BrokenPipeError:
-            raise ConnectionClosed("Server process has exited") from None
-        except OSError as e:
-            raise TransportError(f"Write error: {e}") from None
+        self._write(proc.stdin, _frame(payload))
 
     def send_bytes(self, data: bytes) -> None:
         """Write raw bytes plus a newline, for malformed-input testing."""
@@ -206,11 +221,22 @@ class StdioTransport:
             raise TransportError("Not connected")
         if self.trace:
             trace_info(f"raw write: {sanitize(data.decode('utf-8', errors='replace'))}")
+        self._write(proc.stdin, data.rstrip(b"\n") + b"\n")
+
+    def _write(self, pipe: IO[bytes], data: bytes) -> None:
+        if self._stuck:
+            raise TransportError(_STUCK)
         try:
-            proc.stdin.write(data.rstrip(b"\n") + b"\n")
-            proc.stdin.flush()
+            pipe.write(data)
+            pipe.flush()
         except BrokenPipeError:
             raise ConnectionClosed("Server process has exited") from None
+        except OSError as e:
+            raise TransportError(f"Write error: {e}") from None
+        except KeyboardInterrupt:
+            # The pipe is full, or the write would have been over at once.
+            self._stuck = True
+            raise TransportError(_STUCK) from None
 
     def flush_stderr(self) -> None:
         while True:
@@ -240,6 +266,25 @@ class StdioTransport:
                 raise ReceiveTimeout(f"Server did not respond within {timeout:g}s")
             looked = True
             self._fill(min(remaining, _STDERR_FLUSH_INTERVAL))
+            deadline += self._ask_user(waiting=timeout > 0)  # the user may take their time
+
+    # ── the server's terminal ──────────────────────────────────────────
+
+    def _ask_user(self, *, waiting: bool) -> float:
+        """If the server asks something at its terminal, let the user answer; how many seconds that took."""
+        terminal = self._terminal
+        if terminal is None or self._has_more() or not terminal.wants_the_user(waiting=waiting):
+            return 0
+        try:
+            return terminal.converse(self._has_more)
+        except KeyboardInterrupt:
+            if waiting:
+                raise
+            return 0  # the prompt is what Ctrl-C asks for, and it comes next
+
+    def _has_more(self) -> bool:
+        self.flush_stderr()
+        return b"\n" in self._buf or bool(select.select([self._fd()], [], [], 0)[0])
 
     def poll(self) -> list[Any]:
         """What has arrived, up to a limit.  That the server has gone is raised once, after its last message."""
@@ -283,6 +328,8 @@ class StdioTransport:
                 self._decode(line)
                 return
             code = self._exit_status_after_eof()
+            if self._terminal is not None:
+                self._terminal.last_words()
             detail = f" (exit status {code})" if code is not None else ""
             raise ConnectionClosed(f"Server closed its stdout{detail}")
         self._buf += chunk
@@ -320,3 +367,5 @@ class StdioTransport:
         if is_batch:
             self.batches_received += 1
         self._ready.extend(items)
+        if self._terminal is not None and any(isinstance(m, dict) and "method" not in m for m in items):
+            self._terminal.answered()
