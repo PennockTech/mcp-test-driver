@@ -267,3 +267,15 @@ class TestHttpStream:
         r.handle_line(f"/resource subscribe {URI}")
         assert "Server sent nothing for 0.3s" in capsys.readouterr().out
         assert not r.session.open_requests
+
+
+@pytest.mark.parametrize(("method", "params", "name"), [
+    ("events/poll", {"name": "tick"}, "tick"), ("events/stream", {"name": "tick"}, "tick"),
+    ("events/subscribe", {"name": "tick"}, "tick"), ("events/unsubscribe", {"name": "tick"}, "tick"),
+    ("events/list", {}, None),
+])
+def test_events_methods_send_mcp_name(http_repl: Callable[..., tuple[Repl, FakeHttpServer]], method: str,
+                                      params: dict[str, Any], name: str | None) -> None:
+    r, srv = http_repl()
+    r.session.send_request(method, params)
+    assert srv.headers_for(method)[0].get("Mcp-Name") == name

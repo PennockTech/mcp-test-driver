@@ -70,6 +70,10 @@ from .sse import SseEvent, SseLimitExceeded, SseParser, iter_events
 # looks like our sentinel, is sent base64-encoded.
 _HEADER_SAFE = re.compile(r"[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?")
 _B64_PREFIX = "=?base64?"
+# The parameter each method repeats in Mcp-Name.  The events/* ones are the Events extension's.
+_NAME_PARAM = {"tools/call": "name", "prompts/get": "name", "resources/read": "uri",
+               "events/poll": "name", "events/stream": "name",
+               "events/subscribe": "name", "events/unsubscribe": "name"}
 # Limits on Last-Event-ID resumption, so a flapping server can't loop us.
 _MAX_RESUMES = 5
 _MAX_RETRY_WAIT = 30.0
@@ -210,8 +214,8 @@ class HttpTransport:
             if isinstance(method, str):
                 h["Mcp-Method"] = method
                 params = payload.get("params")
-                if isinstance(params, dict) and method in ("tools/call", "prompts/get", "resources/read"):
-                    target = params.get("uri" if method == "resources/read" else "name")
+                if isinstance(params, dict) and method in _NAME_PARAM:
+                    target = params.get(_NAME_PARAM[method])
                     if isinstance(target, str):
                         h["Mcp-Name"] = encode_header_value(target)
         for k, v in (extra or {}).items():
