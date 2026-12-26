@@ -14,7 +14,7 @@ care about, without a query language built into the driver.
 
 - Every response `/result` sees (`Repl.show()`, `Repl.call()`, `/request`
   replies) gets a result number in its own sequence, separate from trace
-  message numbers.  A result's response lives in the trace history
+  message numbers; the handshake response is `$0`.  A result's response lives in the trace history
   (0020), so that history's one budget, and its rule that only the
   newest large message is kept whole, bound results too.  The newest
   result and any result a variable holds keep their own parsed copy.
@@ -60,11 +60,20 @@ care about, without a query language built into the driver.
 
 - A builtin that shows a response must use `repl.show()` or `repl.call()`
   (already the rule, 0021), or it gets no number.
+- Numbering: results count from 0, as positions in brackets do (jq,
+  JSONPath), so `$MCP.RESULTS[3]` is `$3`.  `$0` is the response to the
+  last successful handshake (`initialize`, or `server/discover` in the
+  stateless era): kept whole for the session, never pruned, and replaced
+  only by a later successful handshake, which renumbers nothing.  `$1`
+  is the first response after it.  Before any command `$`, `$-1` and
+  `$MCP.LATEST` are `$0`.  A pruned result keeps its number, so `[3]`
+  always means `$3`.  Content blocks, trace messages and icons still
+  count from 1.  `/result blocks` shows beside each block its path, as
+  `$3:raw.result.content[0]`.
 - `/result` forms take an optional leading `$ref`; a bare number after
   `show` or `save` is still a block number.
 - `/result list` lists the results, as `/trace list` and `/var list`
   list theirs; one result's content blocks moved to `/result blocks`.
-  `/result list $3`, the old form, says to use `/result blocks $3`, and
   `/results` is a hidden alias for `/result list`, so the slip works.
 - An older result can be dropped with the trace history: `$3` then says
   why and points at `/trace keep` and `$name := $3`.  With the history

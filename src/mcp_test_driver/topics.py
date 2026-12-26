@@ -65,6 +65,7 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
         forms=(
             ("$", "the latest result; every response gets a number"),
             ("$3  $-2", "result 3; the one before the latest"),
+            ("$0", "the server's handshake response: $0.instructions:text shows its instructions"),
             ("$.items[0].name", "a value inside it; Tab completes the keys"),
             ("$:keys", "what is inside; also :length, :text and :raw (the whole response)"),
             ("$name := $", "keep it under a name"),
@@ -73,7 +74,8 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
             ("TOOL key=${.id}", "send part of it to a tool"),
         ),
         lead=("/result", "/var", "/let"),
-        also="list all so far response answer output previous earlier variable reference pipe next page",
+        also="list all so far response answer output previous earlier variable reference pipe next page "
+             "handshake initialize instructions capabilities",
     ),
     Topic("resources", "Read, save and watch resources; also skills and apps.",
           see=("prompts", "results"),

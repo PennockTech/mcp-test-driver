@@ -148,7 +148,7 @@ class TestAtThePrompt:
                            ("$.items:length", "3"), ("$:length", "3"), ("$.items[1].name:length", "3"),
                            ("$1:length", "1"), ("$.items[*].name:length", "[\n  3,\n  3\n]"),
                            ("$:raw:length", "3"),
-                           ("$MCP.RESULTS[1]:raw.result.content[0].type", '"text"'), ("$2:raw.result.content[0].type", '"text"')]:
+("$2:raw.result.content[0].type", '"text"')]:
             r.handle_line(line)
             assert want in out(capsys), line
         assert r.failures == 0
@@ -187,7 +187,7 @@ class TestAtThePrompt:
         ("$MCP:length", "is part of the $MCP tree; :length counts"),
         ("$MCP.NOPE", "$MCP has no .NOPE"),
         ("$MCP.RESULTS.x", "Index $MCP.RESULTS by result number"),
-        ("$7", "numbered 1 to 1"),
+        ("$7", "numbered 0 to 1"),
         ("$x := $MCP", "part of the $MCP tree"),
         ("$1.text := $", "not a variable name"),
     ])
@@ -241,16 +241,40 @@ class TestAtThePrompt:
         r.handle_line("/result show 1")  # a bare number is still a block of the last response
         assert "second" in out(capsys)
         r.handle_line("/result blocks $-2")
-        assert "01-text.txt" in out(capsys)
+        assert "01-text.txt  $-2:raw.result.content[0]" in out(capsys)
+        r.handle_line("/result blocks")
+        assert "$2:raw.result.content[0]" in out(capsys)
         r.handle_line(f"/result save $1 1 {tmp_path / 'one.txt'}")
         assert json.loads((tmp_path / "one.txt").read_text()) == {"text": "first"}
         r.handle_line("/result show $1.text")
         assert "not a result" in out(capsys) and r.failures == 1
 
+    def test_zero_is_the_handshake(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"tools": TOOLS, **STRUCTURED, "server_info": {"name": "srv", "version": "1"}})
+        for line, want in [("$0.serverInfo.name", '"srv"'), ("$.serverInfo.name", '"srv"'),  # nothing newer yet
+                           ("$-1.serverInfo.name", '"srv"'), ("$MCP.LATEST.serverInfo.name", '"srv"'),
+                           ("$MCP.RESULTS[0].serverInfo.name", '"srv"'), ("$0:raw.jsonrpc", '"2.0"')]:
+            r.handle_line(line)
+            assert want in out(capsys), line
+        r.handle_line("echo text=hi")
+        r.handle_line("data")
+        out(capsys)
+        for line, want in [("$.items:length", "3"), ("$MCP.RESULTS[1].text", '"hi"'),
+                           ("$MCP.RESULTS[-1].nextCursor", '"c2"'), ("$-3.serverInfo.name", '"srv"')]:
+            r.handle_line(line)
+            assert want in out(capsys), line
+        # A later handshake (/reconnect) replaces $0 and renumbers nothing.
+        r.session.state.handshake = {"jsonrpc": "2.0", "id": 99, "result": {"serverInfo": {"name": "again"}}}
+        r.handle_line("$0.serverInfo.name")
+        assert '"again"' in out(capsys)
+        r.handle_line("$1.text")
+        assert '"hi"' in out(capsys)
+        assert r.failures == 0
+
     def test_result_list_is_every_result(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl({"tools": TOOLS, **STRUCTURED})
         r.handle_line("/result list")
-        assert "No results yet." in out(capsys)
+        assert "$0    initialize" in out(capsys)  # the handshake, before any command
         r.handle_line("echo text=hi")
         r.handle_line("data")
         out(capsys)
@@ -265,8 +289,6 @@ class TestAtThePrompt:
         assert "/results" not in commands.all_words()  # hidden: Tab never offers it
         r.handle_line("$MCP.RESULTS")
         assert "tools/call data" in out(capsys)
-        r.handle_line("/result list $1")  # the old form, pointed to its new name
-        assert "use /result blocks $1" in out(capsys) and r.failures == 1
         r.handle_line("/help /result")
         usage = out(capsys)
         assert "blocks" in usage and "every result" in usage and "/results" not in usage

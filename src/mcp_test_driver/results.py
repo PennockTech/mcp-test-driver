@@ -56,6 +56,7 @@ class Block:
     annotations: dict[str, Any] = field(default_factory=dict)
     file: str = ""  # the name it gets in a directory or zip
     raw: object = None  # the block, resource contents or structuredContent as the server sent it
+    path: str = ""  # where it is in the result, counting from 0: "content[0]", "structuredContent"
 
 
 def _decode(b64: object) -> tuple[bytes | None, str]:
@@ -118,19 +119,28 @@ def blocks_of(result: object) -> list[Block]:
     """The numbered blocks of a tools/call, prompts/get or resources/read result."""
     if not isinstance(result, dict):
         return []
-    raw: list[object] = []
+    raw: list[tuple[str, object]] = []
     if isinstance(result.get("content"), list):
-        raw += result["content"]
-    for m in result.get("messages") or []:
+        raw += [(f"content[{i}]", b) for i, b in enumerate(result["content"])]
+    for j, m in enumerate(result.get("messages") or []):
         content = m.get("content") if isinstance(m, dict) else None
-        raw += content if isinstance(content, list) else [content]
-    out = [_from_block(i, b) for i, b in enumerate(raw, 1)]
-    for c in result.get("contents") or []:
+        if isinstance(content, list):
+            raw += [(f"messages[{j}].content[{i}]", b) for i, b in enumerate(content)]
+        else:
+            raw.append((f"messages[{j}].content", content))
+    # Blocks are numbered from 1, as /result show n and save n have always taken them;
+    # each also says where it is, as a path counting from 0 like every [n].
+    out = []
+    for n, (path, b) in enumerate(raw, 1):
+        out.append(_from_block(n, b))
+        out[-1].path = path
+    for i, c in enumerate(result.get("contents") or []):
         out.append(_from_contents(len(out) + 1, c))
+        out[-1].path = f"contents[{i}]"
     if "structuredContent" in result:
         data = json.dumps(result["structuredContent"], indent=2, ensure_ascii=False).encode() + b"\n"
         out.append(Block(len(out) + 1, "structured", "application/json", None, data,
-                         raw=result["structuredContent"]))
+                         raw=result["structuredContent"], path="structuredContent"))
     _name_all(out)
     return out
 

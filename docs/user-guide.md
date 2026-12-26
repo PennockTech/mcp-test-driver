@@ -39,7 +39,10 @@ mcp> $leftwards.results[0].name
 ```
 
 - `$` is the latest result, `$3` result 3, `$-1` the newest and `$-2` the
-  one before; `$MCP.LATEST` spells out `$`.  Use numbers in scripts:
+  one before; `$MCP.LATEST` spells out `$`.  `$0` is the server's answer
+  to the handshake, with its instructions and capabilities
+  (`$0.instructions:text`); it is kept for the session, and `$1` is the
+  first response after it.  Use numbers in scripts:
   "latest" moves when replies arrive between lines.
 - A result's value is the JSON inside it: its `structuredContent`, else
   the JSON in its only text block, else the result itself.  `:raw` after

@@ -122,13 +122,9 @@ def _blocks(repl: Repl, a: Args) -> list[Block]:
 class ResultList(ListCommand, parent=Result, name="list", hidden_top_alias=("/results",),
                  also="all so far previous earlier history",
                  summary="every result kept so far: its number, the call it answered, its shape"):
-    params = (RESULT_REF,)  # only to say where the old form went
     empty = "No results yet."
 
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
-        if (ref := a.opt_text("ref")) is not None:
-            raise CommandError(f"/result list lists every result; for the parts of one, use "
-                               f"/result blocks {sanitize(ref)}.")
         return results_listing(repl)
 
     def render(self, repl: Repl, data: list[JsonObject]) -> None:
@@ -145,12 +141,15 @@ class ResultList(ListCommand, parent=Result, name="list", hidden_top_alias=("/re
 
 
 class ResultBlocks(ListCommand, parent=Result, name="blocks",
-                   summary="its content blocks, numbered, with the file name each gets"):
+                   summary="its content blocks, numbered from 1, with the path to each and the file name it gets"):
     params = (RESULT_REF,)
 
     def provide(self, repl: Repl, a: Args) -> list[JsonObject]:
+        last = repl.values.results.last
+        base = a.opt_text("ref") or (f"${last}" if last else "$")
         return [{"number": b.number, "kind": b.kind, "mimeType": b.mime, "uri": b.uri, "file": b.file,
-                 "size": len(b.data) if b.data is not None else None, "note": b.note} for b in _blocks(repl, a)]
+                 "size": len(b.data) if b.data is not None else None, "note": b.note,
+                 "path": f"{base}:raw.result.{b.path}" if b.path else ""} for b in _blocks(repl, a)]
 
     def render(self, repl: Repl, data: list[JsonObject]) -> None:
         if not data:
@@ -166,6 +165,8 @@ class ResultBlocks(ListCommand, parent=Result, name="blocks",
             line += f"  {sanitize(item['uri'])}"
         if item["file"]:
             line += dim(f"  → {sanitize(item['file'])}")
+        if item["path"]:
+            line += dim(f"  {sanitize(item['path'])}")
         return [line]
 
 
