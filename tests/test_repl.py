@@ -491,6 +491,40 @@ class TestCommands:
         assert '"text": "back"' in capsys.readouterr().out
         t.close()
 
+    def test_info_instructions_whole_and_changed_on_reconnect(self, fake_http, tmp_path: Path,  # noqa: ANN001
+                                                              capfd: pytest.CaptureFixture[str]) -> None:
+        text = "".join(f"line {i}\n" for i in range(12)) + "evil \x1b[2J end"
+        srv = fake_http({"tools": SAMPLE_TOOLS, "instructions": text})
+        t = HttpTransport(srv.url, timeout=10)
+        t.trace = False
+        s = McpSession(t)
+        connect(s, ConnectOptions(era="handshake"))
+        r = Repl(s)
+        capfd.readouterr()
+        r.handle_line("/info")
+        assert "5 more lines; /info instructions shows them all" in capfd.readouterr().out
+        r.handle_line("/info instructions")
+        shown = capfd.readouterr().out
+        assert "line 0" in shown and "line 11" in shown and "\x1b" not in shown and "end" in shown
+        r.handle_line(f"/info instructions | cat > {tmp_path / 'i.txt'}")
+        assert (tmp_path / "i.txt").read_text().startswith("line 0\nline 1\n")  # plain text, not JSON
+        r.handle_line("/reconnect")
+        assert "changed" not in capfd.readouterr().out
+        srv.scenario["instructions"] = "new rules"
+        srv.scenario["capabilities"] = {"tools": {}, "logging": {}}
+        r.handle_line("/reconnect")
+        out = capfd.readouterr().out
+        assert "instructions and capabilities changed" in out and "/info instructions" in out
+        r.handle_line("/info instructions")
+        assert capfd.readouterr().out == "new rules\n"
+        del srv.scenario["instructions"]
+        r.handle_line("/reconnect")
+        r.handle_line("/info instructions")
+        assert "The server sent no instructions." in capfd.readouterr().out
+        r.handle_line("/info instructions | cat")
+        assert r.failures == 1
+        t.close()
+
     def test_reconnect_resolve_forgets_pins(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
         r = make_repl()
         r.net = NetConfig.from_env({})

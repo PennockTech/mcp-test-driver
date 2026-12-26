@@ -124,7 +124,7 @@ def test_print_report(capsys: pytest.CaptureFixture[str]) -> None:
     out = capsys.readouterr().out
     assert "2025-06-18 via initialize handshake" in out
     assert "srv 1  (Server)" in out
-    assert "more line(s)" in out
+    assert "4 more lines; /info instructions shows them all" in out
     assert "counter-offered" in out
 
 

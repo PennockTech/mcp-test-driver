@@ -203,4 +203,5 @@ def _render_server(server: JsonObject) -> None:
         for line in lines[:_INSTRUCTION_LINES]:
             print(f"  {dim(line)}")
         if len(lines) > _INSTRUCTION_LINES:
-            print(dim(f"  … {len(lines) - _INSTRUCTION_LINES} more line(s)"))
+            more = len(lines) - _INSTRUCTION_LINES
+            print(dim(f"  … {more} more line{'' if more == 1 else 's'}; /info instructions shows them all"))
