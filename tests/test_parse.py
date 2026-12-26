@@ -347,3 +347,22 @@ class TestParseDictContent:
         # Key with colon but nothing after it
         result = _parse_dict_content("k:", 0)
         assert result == {"k": ""}
+
+
+class TestHome:
+    """~/ in a value, for stdio servers (the caller passes home only then)."""
+
+    def test_unquoted_leading_tilde_slash(self) -> None:
+        expanded: list[str] = []
+        got = parse_args("repo=~/.personal n=3 a=x~/y", "/home/u", expanded)
+        assert got == {"repo": "/home/u/.personal", "n": 3, "a": "x~/y"} and expanded == ["repo"]
+
+    @pytest.mark.parametrize("text", ['repo="~/.personal"', "repo='~/x'", "repo=~user/x", "repo=~",
+                                      "repo=[~/a]", "repo={p: ~/a}", '{"repo": "~/x"}'])
+    def test_left_as_typed(self, text: str) -> None:
+        expanded: list[str] = []
+        got = parse_args(text, "/home/u", expanded)
+        assert "/home/u" not in str(got) and expanded == []
+
+    def test_no_home_no_expansion(self) -> None:
+        assert parse_args("repo=~/x") == {"repo": "~/x"}

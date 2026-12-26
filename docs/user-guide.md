@@ -70,6 +70,15 @@ mcp> $leftwards.results[0].name
   `item=${x.items[0]}` sends the object itself, not its text.  Inside
   longer text the value is spliced in.  Only the braced form expands;
   write `$${` for a literal `${`.
+- The driver's own environment is `$MCP.ENV`, one variable at a time:
+  `dir=${MCP.ENV.HOME}` sends your home directory to any server.
+  `$MCP.ENV` by itself lists the names, never the values, since the
+  environment can hold secrets.  For a stdio server, which runs on
+  this machine, an unquoted value starting `~/` has the `~` replaced
+  by your home directory, as a shell would (`repo=~/.personal`), and a
+  dim line shows what was sent; Tab after `~/` completes file names.  Quote it (`repo="~/x"`) to send it as
+  typed; `~user/`, bare `$HOME` and HTTP servers are never expanded
+  (decision 0028).
 - The hint shows only at an interactive prompt; `/hints off` hides it.
 
 To query with a real tool, pipe a value to it: `$leftwards | jq -r

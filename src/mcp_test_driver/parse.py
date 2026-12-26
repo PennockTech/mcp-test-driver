@@ -10,7 +10,7 @@ from typing import Any
 _MAX_DEPTH = 20
 
 
-def parse_args(text: str) -> dict[str, Any]:
+def parse_args(text: str, home: str | None = None, expanded: list[str] | None = None) -> dict[str, Any]:
     """Accept a JSON object literal or space-separated key=value pairs.
 
     Value types accepted in key=value form:
@@ -20,6 +20,11 @@ def parse_args(text: str) -> dict[str, Any]:
       key="a b"         quoted string (shell quoting rules)
 
     Lists and dicts may be nested.
+
+    With home given (stdio servers only), an unquoted top-level value
+    that starts with ~/ has the ~ replaced by it, as a shell does, and
+    the key is added to expanded.  ~user/, a quoted value, a value inside
+    a list or dict, and the JSON form are all left as typed.
 
     A bare top-level {…} is tried as strict JSON first so that existing
     callers using {"key": val} continue to work; if JSON parsing fails it
@@ -48,6 +53,11 @@ def parse_args(text: str) -> dict[str, Any]:
             continue
         key, _, val_str = tok.partition("=")
         if not key:
+            continue
+        if home is not None and val_str.startswith("~/"):
+            result[key] = home.rstrip("/") + val_str[1:]
+            if expanded is not None:
+                expanded.append(key)
             continue
         result[key] = _parse_value(val_str, depth=0)
     return result

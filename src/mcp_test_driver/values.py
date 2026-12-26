@@ -26,6 +26,7 @@ Server data is kept here as sent; whoever prints it sanitizes it.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -250,6 +251,8 @@ class Tree:
     name: str
     # Other words people may search /help for, by field; never shown.
     also: dict[str, str] = field(default_factory=dict)
+    # What to say for a field it lacks, when listing them all would not help.
+    missing: str = ""
 
 
 @dataclass
@@ -273,12 +276,25 @@ def _tools(repl: Repl) -> Node:
     return repl.cache.tools
 
 
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _env(repl: Repl) -> Node:
+    # Names only until one is asked for: $MCP.ENV, its :keys and Tab show no values,
+    # since the environment can hold secrets.  Read when asked, so a change is seen.
+    return Tree({name: ("environment variable", lambda repl, v=value: v)
+                 for name, value in sorted(os.environ.items()) if _ENV_NAME.fullmatch(name)},
+                "$MCP.ENV", missing="it is not set in the driver's environment")
+
+
 MCP = Tree({
     "LATEST": ("the latest result, as $", _latest),
     "RESULTS": ("every kept result, by number: $MCP.RESULTS[3] is $3", lambda repl: ResultsNode()),
     "URL": ("the endpoint connected to (null over stdio)", _url),
     "TOOLS": ("the tools the server listed", _tools),
-}, "$MCP", also={"RESULTS": "list all so far previous earlier history", "LATEST": "last"})
+    "ENV": ("the driver's environment, one variable at a time: $MCP.ENV.HOME", _env),
+}, "$MCP", also={"RESULTS": "list all so far previous earlier history", "LATEST": "last",
+                 "ENV": "environment variable home path os.environ"})
 
 
 # ── parsing ────────────────────────────────────────────────────────────
@@ -470,7 +486,8 @@ def _step(repl: Repl, node: Node, kind: str, arg: str | int | None, where: str) 
                        "the keys of an object or the characters of a string.")
     if isinstance(node, Tree):
         if kind != "key" or arg not in node.fields:
-            raise RefError(f"{node.name} has no {_shown(kind, arg)}; it has {', '.join(node.fields)}.")
+            has = node.missing or f"it has {', '.join(node.fields)}"
+            raise RefError(f"{node.name} has no {sanitize(_shown(kind, arg))}; {has}.")
         return node.fields[str(arg)][1](repl), f"{node.name}.{arg}"
     if isinstance(node, ResultsNode):
         if kind != "index":
