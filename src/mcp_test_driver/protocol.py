@@ -44,6 +44,8 @@ from .versions import Era, Feature
 
 # Safety limit to prevent infinite pagination loops from a rogue server.
 _MAX_PAGES = 100
+# How long pump() goes on handling messages before it gives the prompt back.
+_PUMP_SECS = 2.0
 
 META_PREFIX = "io.modelcontextprotocol/"
 META_PROTOCOL_VERSION = META_PREFIX + "protocolVersion"
@@ -524,7 +526,11 @@ class McpSession:
     # ── the rest of the receive loop ───────────────────────────────────
 
     def pump(self) -> None:
-        """Handle anything that arrived while idle (between prompts)."""
+        """Handle anything that arrived while idle (between prompts).
+
+        A server that never stops sending does not keep the prompt away: after
+        a while the rest is left, unread, for the next time."""
+        end = time.monotonic() + _PUMP_SECS
         while True:
             try:
                 msgs = self.transport.poll()
@@ -535,6 +541,9 @@ class McpSession:
                 break
             for msg in msgs:
                 self.handle_incoming(msg)
+            if time.monotonic() > end:
+                eprint(yellow(f"Messages kept coming for {_PUMP_SECS:g}s; the rest wait until the next prompt."))
+                break
         if isinstance(self.transport, StdioTransport):
             self.transport.flush_stderr()
 
