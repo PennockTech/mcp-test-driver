@@ -12,7 +12,9 @@ name: Release PyPI mcp-test-driver
 on:
   push:
     tags:
-      - "v*"
+      # Only the forms we release: a restricted subset of SemVer, without build tags.
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+"
   workflow_dispatch:
     inputs:
       tag:
@@ -147,8 +149,8 @@ jobs:
       }}
 
     permissions:
-      id-token: write # for Trusted Publishing
-      # future: attestations:write with GH attestations via actions/attest-build-provenance?
+      id-token: write # for Trusted Publishing, and to sign the PyPI attestations
+      # The PyPI attestations are independent of GitHub attestations, which we don't currently need.
 
     runs-on: ubuntu-slim
     environment: pypi
@@ -162,9 +164,23 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.10.12"
+          # Newer than the other workflows use: attest-action runs under this uv,
+          # and 0.10.12 rejects that action's lock file.
+          version: "0.14.0"
+          require-checksums: true
+          # setup-uv 10.4.2 does not know the checksum of uv 0.14.0, so we give it.
+          # To get one for another version, verify GitHub's attestation of the archive, then hash it:
+          #     gh release download 0.14.0 -R astral-sh/uv -p 'uv-x86_64-unknown-linux-gnu.tar.gz'
+          #     gh attestation verify uv-x86_64-unknown-linux-gnu.tar.gz -R astral-sh/uv --signer-workflow astral-sh/uv/.github/workflows/release.yml
+          #     sha256sum uv-x86_64-unknown-linux-gnu.tar.gz
+          checksum: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
           # For a release workflow, we disable the cache, to avoid propagating a poisoned cache.
           enable-cache: false
+
+      # Writes a .publish.attestation file beside each file in dist/, where
+      # `uv publish` finds and uploads them.
+      - name: Generate PyPI PEP 740 attestations
+        uses: astral-sh/attest-action@feb3cb0c981e24ce823147a4d0027be06c8276d5 # v0.0.8
 
 # pinact can't handle @release/v1 so let's use 'uv publish' instead.
 #     - name: Publish package distributions to PyPI
