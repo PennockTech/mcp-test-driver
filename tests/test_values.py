@@ -240,12 +240,36 @@ class TestAtThePrompt:
         assert "first" in out(capsys)
         r.handle_line("/result show 1")  # a bare number is still a block of the last response
         assert "second" in out(capsys)
-        r.handle_line("/result list $-2")
+        r.handle_line("/result blocks $-2")
         assert "01-text.txt" in out(capsys)
         r.handle_line(f"/result save $1 1 {tmp_path / 'one.txt'}")
         assert json.loads((tmp_path / "one.txt").read_text()) == {"text": "first"}
         r.handle_line("/result show $1.text")
         assert "not a result" in out(capsys) and r.failures == 1
+
+    def test_result_list_is_every_result(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"tools": TOOLS, **STRUCTURED})
+        r.handle_line("/result list")
+        assert "No results yet." in out(capsys)
+        r.handle_line("echo text=hi")
+        r.handle_line("data")
+        out(capsys)
+        r.handle_line("/result list")
+        listing = out(capsys)
+        assert "$1" in listing and "tools/call echo" in listing and "{text: \"hi\"}" in listing
+        assert "$2" in listing and "tools/call data" in listing and "items: list[3]" in listing
+        r.handle_line("/results")  # the slip does what was meant
+        assert out(capsys) == listing
+        from mcp_test_driver import commands
+
+        assert "/results" not in commands.all_words()  # hidden: Tab never offers it
+        r.handle_line("$MCP.RESULTS")
+        assert "tools/call data" in out(capsys)
+        r.handle_line("/result list $1")  # the old form, pointed to its new name
+        assert "use /result blocks $1" in out(capsys) and r.failures == 1
+        r.handle_line("/help /result")
+        usage = out(capsys)
+        assert "blocks" in usage and "every result" in usage and "/results" not in usage
 
     def test_var_save(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
         r = make_repl({"tools": TOOLS, **STRUCTURED})

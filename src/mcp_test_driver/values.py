@@ -75,6 +75,7 @@ class Result:
     size: int  # octets, serialized
     mode: str = "json"  # VALUE_MODES: what value() gives
     message: int | None = None  # its number in the trace history
+    call: str = ""  # the request it answered, in brief: "tools/call echo"
 
     @property
     def response(self) -> JsonObject:
@@ -100,7 +101,7 @@ class Result:
 
     def pinned(self) -> Result:
         """A copy that keeps its response whatever the trace history drops, for a variable."""
-        return Result(self.number, self.response, self.size, self.mode, self.message)
+        return Result(self.number, self.response, self.size, self.mode, self.message, self.call)
 
 
 # One parsed response from the history is kept, so the several reads one
@@ -161,7 +162,8 @@ class ResultStore:
         if self._items:
             self._items[-1].held = None  # it is in the trace history now, or gone with it
         self.last += 1
-        r = Result(self.last, response, len(data), self.mode, HISTORY.find_received(data))
+        r = Result(self.last, response, len(data), self.mode, HISTORY.find_received(data),
+                   describe_call(HISTORY.find_request(response.get("id"))))
         self._items.append(r)
         while len(self._items) > self.keep:
             self._items.popleft()
@@ -502,7 +504,22 @@ def plain(node: Node) -> JsonValue:
 
 
 def results_listing(repl: Repl) -> list[JsonObject]:
-    return [{"number": r.number, "size": r.size, "summary": summary(r)} for r in repl.values.results]
+    return [{"number": r.number, "call": r.call, "size": r.size, "summary": summary(r)} for r in repl.values.results]
+
+
+# What names the thing a request asked for, by method.
+_CALL_NAMES = {"tools/call": "name", "prompts/get": "name", "resources/read": "uri", "skills/get": "uri",
+               "tasks/result": "taskId", "tasks/get": "taskId"}
+
+
+def describe_call(request: JsonObject | None) -> str:
+    """A request in brief, for /result list: its method and what it named.  Kept raw."""
+    if request is None:
+        return ""
+    method = str(request.get("method", ""))
+    params = as_obj(request.get("params"))
+    what = params.get(_CALL_NAMES.get(method, ""))
+    return f"{method} {cut(str(what), 40)}" if isinstance(what, str) else method
 
 
 # ── describing values ──────────────────────────────────────────────────

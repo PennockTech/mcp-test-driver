@@ -73,7 +73,7 @@ class TestAtThePrompt:
         r.handle_line("echo text=a|b")  # a tool's arguments are sent as typed
         calls = [m for m in read_log(log_path) if m.get("method") == "tools/call"]
         assert calls[-1]["params"]["arguments"] == {"text": "a|b"}
-        r.handle_line("/result list | cat")  # a command that cannot pipe sees its words as before
+        r.handle_line("/result blocks | cat")  # a command that cannot pipe sees its words as before
         assert "Unexpected '|'" in capfd.readouterr().out
 
 

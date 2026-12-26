@@ -278,6 +278,8 @@ REGISTRY: dict[str, type[Command]] = {}
 ALIASES: dict[str, str] = {}
 # Old names kept working after a rename, but left out of /help and Tab so they fade away.
 HIDDEN_ALIASES: dict[str, str] = {}
+# Hidden top-level words for a subcommand: "/results" runs "/result list".
+LINE_ALIASES: dict[str, str] = {}
 
 # Usage lines: the form, then what it does from this column, wrapped at _WIDTH.
 _DESC_COL = 25
@@ -325,13 +327,14 @@ class Command:
         summary: str = "",
         alias: str | tuple[str, ...] = (),
         hidden_alias: tuple[str, ...] = (),
+        hidden_top_alias: tuple[str, ...] = (),
         **kw: object,
     ) -> None:
         super().__init_subclass__(**kw)
         _check_final(cls)
         _check_params(cls)
         if not name:
-            if parent or group or summary or alias or hidden_alias:
+            if parent or group or summary or alias or hidden_alias or hidden_top_alias:
                 _refuse(cls, "an abstract base takes no parent, group, summary or aliases; give it a name")
             return
         if not summary:
@@ -347,6 +350,8 @@ class Command:
             _register_top(cls, group)
         else:
             _register_sub(cls, parent, group)
+        if hidden_top_alias:
+            _register_line_aliases(cls, hidden_top_alias)
         _derive(cls)
 
     def run(self, repl: Repl, a: Args) -> bool | None:
@@ -467,7 +472,7 @@ def _register_top(cls: type[Command], group: str) -> None:
     names = (cls.name, *cls.aliases, *cls.hidden_aliases)
     if any(not n.startswith(BUILTIN_PREFIX) for n in names):
         _refuse(cls, f"aliases start with {BUILTIN_PREFIX!r}")
-    taken = REGISTRY.keys() | ALIASES.keys() | HIDDEN_ALIASES.keys()
+    taken = REGISTRY.keys() | ALIASES.keys() | HIDDEN_ALIASES.keys() | LINE_ALIASES.keys()
     if any(n in taken for n in names) or len(set(names)) != len(names):
         raise ValueError(f"duplicate command {cls.name}")
     cls.group = group
@@ -490,6 +495,26 @@ def _register_sub(cls: type[Command], parent: type[Command], group: str) -> None
     parent.subcommands[cls.name] = cls
     parent.sub_words.update(dict.fromkeys(words, cls.name))
     _derive(parent)
+
+
+def _register_line_aliases(cls: type[Command], words: tuple[str, ...]) -> None:
+    parent = cls.parent
+    if parent is None:
+        _refuse(cls, "hidden_top_alias= is for a subcommand; a top-level command takes hidden_alias=")
+        return
+    if any(not w.startswith(BUILTIN_PREFIX) for w in words):
+        _refuse(cls, f"aliases start with {BUILTIN_PREFIX!r}")
+    taken = REGISTRY.keys() | ALIASES.keys() | HIDDEN_ALIASES.keys() | LINE_ALIASES.keys()
+    if clash := [w for w in words if w in taken]:
+        raise ValueError(f"duplicate command name {clash[0]}")
+    LINE_ALIASES.update(dict.fromkeys(words, f"{parent.name} {cls.name}"))
+
+
+def unalias(line: str) -> str:
+    """A line that starts with a hidden top-level alias of a subcommand, written out in full."""
+    word, _, rest = line.partition(" ")
+    target = LINE_ALIASES.get(word)
+    return line if target is None else f"{target} {rest}".rstrip()
 
 
 def _derive(cls: type[Command]) -> None:

@@ -62,6 +62,10 @@ care about, without a query language built into the driver.
   (already the rule, 0021), or it gets no number.
 - `/result` forms take an optional leading `$ref`; a bare number after
   `show` or `save` is still a block number.
+- `/result list` lists the results, as `/trace list` and `/var list`
+  list theirs; one result's content blocks moved to `/result blocks`.
+  `/result list $3`, the old form, says to use `/result blocks $3`, and
+  `/results` is a hidden alias for `/result list`, so the slip works.
 - An older result can be dropped with the trace history: `$3` then says
   why and points at `/trace keep` and `$name := $3`.  With the history
   off (`/trace keep 0`), only the newest result and variables remain.

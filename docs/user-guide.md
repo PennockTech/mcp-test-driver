@@ -50,9 +50,10 @@ mcp> $leftwards.results[0].name
   unsets and saves variables.  Names starting with "mcp" are reserved.
 - `$MCP` is what the driver knows, read-only: `$MCP` alone lists its
   fields.
-- `/result`, `/result show`, `/result list` and `/result save` take a
-  result first (`/result show $3 2`); without one they mean the last
-  response.
+- `/result list` lists every result kept so far, with the call each
+  answered and its shape, as `$MCP.RESULTS` does.  `/result`, `/result
+  show`, `/result blocks` and `/result save` take a result first
+  (`/result show $3 2`); without one they mean the last response.
 - In a tool line, `${ref}` sends what a reference names: `unicode_search
   query=LEFTWARD cursor=${.nextCursor}` asks for the next page, and
   `item=${x.items[0]}` sends the object itself, not its text.  Inside
@@ -249,7 +250,7 @@ Extensions are off by default, as the spec asks.  `--extension ID` or
 negotiated revision.  `/raw` sends text exactly as typed, valid or not.
 `/meta` and `/header` set `_meta` fields and HTTP headers that stay on
 every request.  `/result` shows the last response as raw JSON, and
-`/result list` numbers its content blocks (text, images, audio,
+`/result blocks` numbers its content blocks (text, images, audio,
 embedded resources, `structuredContent`); `/result show` shows it again
 as it was first shown, and `/result show <n>` only block n.  `/result save <n> <file>`
 writes one block; `all:dir <dir>` writes them all, with a

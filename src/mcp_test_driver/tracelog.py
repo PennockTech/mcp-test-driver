@@ -247,6 +247,20 @@ class TraceHistory:
                     return item.number
         return None
 
+    def find_request(self, request_id: object, within: int = 50) -> dict[str, Any] | None:
+        """The recently sent request with this id, parsed, or None."""
+        with self._lock:
+            sent = [i for i in list(reversed(self._items))[:within]
+                    if isinstance(i, Message) and i.direction == ">>>" and i.data is not None]
+        for m in sent:
+            try:
+                msg = json.loads(m.data or b"")
+            except ValueError:
+                continue
+            if isinstance(msg, dict) and "method" in msg and msg.get("id") == request_id:
+                return msg
+        return None
+
     def entries(self, newest: int | None = None) -> list[Entry]:
         """The entries for the `newest` messages (all if None), each with the lines typed
         before it, and any lines typed since the last message."""

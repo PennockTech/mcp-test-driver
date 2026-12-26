@@ -105,7 +105,9 @@ A mistake in the declaration is a `TypeError` at import that points here.
      on demand with a note.
    - **Renaming** a command or subcommand: the new name is `name=`, the
      old one goes in `hidden_alias=(...)` so it keeps working but is
-     never shown in `/help` or offered by Tab.
+     never shown in `/help` or offered by Tab.  A hidden top-level word
+     for a subcommand goes in `hidden_top_alias=(...)` on the
+     subcommand (`/results` runs `/result list`).
 
 5. **Test** in the file for that area (`tests/test_repl.py`,
    `tests/test_extensions.py`, ...): build a REPL on a fake server with

@@ -152,7 +152,8 @@ def show_node(repl: Repl, node: Any) -> None:
 
     if isinstance(node, ResultsNode):
         for row in results_listing(repl):
-            print(f"  ${row['number']:<5} {row['summary']}")
+            call = f"{sanitize(row['call'])}  " if row["call"] else ""
+            print(f"  ${row['number']:<5} {call}{dim(row['summary'])}")
         return
     if isinstance(node, Tree):
         for key, desc in plain(node).items():
@@ -279,6 +280,7 @@ class Repl:
 
     def handle_line(self, line: str) -> bool:
         """Run one input line.  Returns False if the REPL should exit."""
+        line = commands.unalias(line)
         parts = line.split(None, 1)
         word = parts[0]
         rest = parts[1] if len(parts) > 1 else ""

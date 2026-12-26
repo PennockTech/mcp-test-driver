@@ -227,13 +227,13 @@ class TestCommands:
             {"type": "resource_link", "uri": "file:///elsewhere"},
         ]}
         r = make_repl({"tool_scripts": {"echo": [{"reply": reply}]}})
-        r.handle_line("/result list")
+        r.handle_line("/result blocks")
         assert "No response yet" in capsys.readouterr().out
         r.handle_line("echo")
         capsys.readouterr()
         r.handle_line("/result")
         assert '"ui://app/style.css"' in capsys.readouterr().out
-        r.handle_line("/result list")
+        r.handle_line("/result blocks")
         out = capsys.readouterr().out
         assert "→ 02-image.png" in out and "→ page.html" in out and "file:///elsewhere" in out
         r.handle_line("/result show")
