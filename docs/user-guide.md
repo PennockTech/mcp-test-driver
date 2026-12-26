@@ -41,7 +41,7 @@ mcp> $leftwards.results[0].name
 - `$` is the latest result, `$3` result 3, `$-1` the newest and `$-2` the
   one before; `$MCP.LATEST` spells out `$`.  `$0` is the server's answer
   to the handshake, with its instructions and capabilities
-  (`$0.instructions:text`); it is kept for the session, and `$1` is the
+  (`$0.instructions:text`, or `/info instructions`); it is kept for the session, and `$1` is the
   first response after it.  Use numbers in scripts:
   "latest" moves when replies arrive between lines.
 - Every number the driver shows or takes counts from 0, as `[0]` does:
@@ -129,7 +129,11 @@ otherwise falls back to `initialize`.  The start-up report (`/info`)
 shows what was tried and why.  Its "Features" line names what the
 server offers; `/features` gives one line per facility (tools, apps,
 skills, tasks, logging, icons, ...) with the commands that explore it,
-from what is already known, without sending anything.
+from what is already known, without sending anything.  The report
+shows the first lines of the server's instructions; `/info
+instructions` shows them all, and can be piped (`/info instructions |
+grep -i auth`).  After `/reconnect`, a dim line says if the
+instructions or capabilities changed.
 
 - `--era handshake` skips the probe; `--era stateless` refuses
   handshake-era servers.

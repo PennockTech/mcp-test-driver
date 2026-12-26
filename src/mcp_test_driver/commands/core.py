@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import TYPE_CHECKING
 
 from ..color import dim
@@ -50,10 +51,19 @@ class Reconnect(Command, name="/reconnect", alias="/rc", group="session", also="
 def _reconnect(repl: Repl) -> None:
     from ..negotiate import reconnect
 
+    old = repl.session.state
+    before = (old.instructions, copy.deepcopy(old.capabilities))
     reconnect(repl.session)
+    state = repl.session.state  # reconnecting starts a new one
     repl.cache.fetch_advertised(repl.session)
     repl.refresh_readline()
     print(dim(f"Reconnected. {len(repl.cache.tools)} tools available."))
+    # $0 is now the new handshake; say what changed, since nothing else would.
+    changed = [what for what, old, new in (("instructions", before[0], state.instructions),
+                                           ("capabilities", before[1], state.capabilities)) if old != new]
+    if changed:
+        print(dim(f"The server's {' and '.join(changed)} changed: $0 holds the new handshake"
+                  + ("; /info instructions shows them." if "instructions" in changed else ", as $0.capabilities.")))
 
 
 class ReconnectResolve(Command, parent=Reconnect, name="resolve",

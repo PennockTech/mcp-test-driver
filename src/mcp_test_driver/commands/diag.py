@@ -17,7 +17,7 @@ from ..results import MANIFEST, Block, blocks_of, manifest, zip_of
 from ..sanitize import safe_json, sanitize
 from ..values import Result as StoredResult
 from ..values import cut, is_ref, resolve, results_listing, value_of
-from ..pipes import as_json
+from ..pipes import as_json, as_text
 from . import Args, Command, CommandError, ListCommand, Param, ViewCommand
 from .saving import UNTRUSTED_MANY, Payload, SaveCommand, Tree, TreeFile, server_provenance
 
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 class Info(ViewCommand[JsonObject], name="/info", alias="/i", group="server", also="instructions version",
            summary="Show the connection report: protocol, server, capabilities, findings"):
+    own_usage = "show the report"
+
     def provide(self, repl: Repl, a: Args) -> JsonObject:
         from ..report import report
 
@@ -37,6 +39,22 @@ class Info(ViewCommand[JsonObject], name="/info", alias="/i", group="server", al
 
         render_report(data)
         repl.session.findings.take_unshown()  # all shown now: not again before the prompt
+
+
+class InfoInstructions(ViewCommand[str], parent=Info, name="instructions",
+                       summary="the server's instructions in full, as its handshake sent them; pipeable"):
+    empty = "The server sent no instructions."
+
+    def provide(self, repl: Repl, a: Args) -> str:
+        return repl.session.state.instructions or ""
+
+    def render(self, repl: Repl, data: str) -> None:
+        print(sanitize(data).rstrip("\n"))
+
+    def pipe_data(self, repl: Repl, a: Args) -> bytes:
+        if not (text := self.provide(repl, a)):
+            raise CommandError(self.empty)
+        return as_text(text)  # the text itself, as $0.instructions:text sends it
 
 
 class Features(ViewCommand[list[JsonObject]], name="/features", group="server",
