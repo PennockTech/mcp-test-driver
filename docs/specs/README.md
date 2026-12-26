@@ -12,6 +12,7 @@ the fetch time.
 | `<rev>/changelog.mdx` | `docs/specification/<rev>/changelog.mdx` | Changes from the previous revision (2024-11-05 has none) |
 | `conformance/<rev>.yaml` | `modelcontextprotocol/conformance` `requirements/<rev>.yaml` | Frozen list of conformance scenarios required for the revision |
 | `ext-server-card/` | `modelcontextprotocol/ext-server-card` (Apache-2.0, `LICENSE` included) | The Server Card extension (SEP-2127): `schema.ts` (source of truth), `schema.json`, `docs/discovery.md`, and valid/invalid example cards that `tests/test_cards.py` runs the card checks on |
+| `ext-events/` | `modelcontextprotocol/ext-events` `schema/beta/` (`LICENSE` included) | The Events extension (SEP-3415, Beta): `schema.ts` (source of truth) and `schema.json`, which `tests/test_events.py` checks our requests and the fake server's messages against |
 
 Revisions: `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`,
 `2026-07-28`, plus `draft` (unreleased; it still declares
