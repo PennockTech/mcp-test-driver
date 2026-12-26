@@ -120,7 +120,10 @@ class Meta(Command, name="/meta", group="protocol", summary="Show or set sticky 
         session = repl.session
         text = a.opt_text("fields")
         if text:
-            session.meta_overrides.update(parse_args(text))
+            fields = parse_args(text)
+            if not fields and not text.startswith("{"):  # words without `=` parse to nothing
+                raise UsageError("Expected key=val")
+            session.meta_overrides.update(fields)
         if session.meta_overrides:
             print(safe_json(session.meta_overrides))
         else:
@@ -138,12 +141,12 @@ class Header(Command, name="/header", group="protocol", also="http", summary="Sh
     own_usage = "show, or set (an empty value removes it)"
 
     def run(self, repl: Repl, a: Args) -> None:
-        wire = _wire(repl)
         text = a.opt_text("header")
+        name, sep, value = (text or "").partition(":")
+        if text and not sep:
+            raise UsageError("Expected Name: value")
+        wire = _wire(repl)
         if text:
-            name, sep, value = text.partition(":")
-            if not sep:
-                raise UsageError("Expected Name: value")
             name, value = name.strip(), value.strip()
             if value:
                 check_header(name, value)

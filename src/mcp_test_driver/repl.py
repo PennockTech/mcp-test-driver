@@ -18,7 +18,7 @@ from .completion import (
 )
 from .diagnostics import Level, print_findings
 from .fetch import JsonFetcher
-from .helptext import text_width, unknown_command, unknown_tool
+from .helptext import asks_for_help, show_command_help, text_width, unknown_command, unknown_tool
 from .lineinput import read_line
 from .net import NetConfig
 from .parse import parse_args
@@ -301,6 +301,9 @@ class Repl:
                 return cmd.dispatch(self, rest) is not False
             self.invoke_tool(word, rest)
         except commands.UsageError as e:
+            if (about := asks_for_help(cmd, rest)) is not None:
+                show_command_help(about)
+                return True
             self.failures += 1
             if str(e):
                 print(red(str(e)))

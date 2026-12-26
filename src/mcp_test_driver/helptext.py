@@ -274,6 +274,11 @@ def show_command_help(cmd: type[commands.Command]) -> None:
     if cmd.usage != cmd.name:
         for line in cmd.usage_at(text_width() - 4).splitlines():
             print(f"    {dim(line)}")
+    top = cmd.parent or cmd
+    others = ", ".join(c.name for c in commands.in_group(cmd.group) if c is not top)
+    for line in textwrap.wrap(f"See also: {others}", text_width(), initial_indent="  ", subsequent_indent=" " * 12,
+                              break_on_hyphens=False):
+        print(dim(line))
     print(dim(f"  Topic: /help {cmd.group}"))
     print()
 
@@ -480,6 +485,21 @@ def _show_tool_line_help(state: CompletionState, parts: list[str]) -> None:
             print(f"\n  {bold(key)}: {desc}")
             return
     show_tool_help(state, parts[0])
+
+
+_HELP_WORDS = frozenset({"help", "-h", "--help"})
+
+
+def asks_for_help(cmd: type[commands.Command] | None, rest: str) -> type[commands.Command] | None:
+    """The (sub)command that `/resource help` or `/resource save --help` asks about, or None.
+    Only for words that did not fit the command: `help` can also be a value, as in `/read help`."""
+    *before, last = rest.split() or [""]
+    if cmd is None or last.lower() not in _HELP_WORDS:
+        return None
+    if not before:
+        return cmd
+    sub = cmd.sub_words.get(before[0].lower()) if len(before) == 1 else None
+    return cmd.subcommands[sub] if sub is not None else None
 
 
 def unknown_command(word: str) -> str:

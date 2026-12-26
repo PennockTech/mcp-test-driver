@@ -8,6 +8,7 @@ import io
 import os
 import re
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +17,7 @@ from mcp_test_driver import cli, commands, helptext
 from mcp_test_driver.completion import CompletionState, make_completer
 from mcp_test_driver.sanitize import sanitize
 from mcp_test_driver.topics import TOPICS, Topic, find_topic
+from tests.conftest import read_log
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (a fixture)
 
 TOOLS = [
@@ -188,6 +190,37 @@ class TestNames:
         r = make_repl({"tools": [{"name": "help", "description": "d", "inputSchema": {"type": "object"}}]})
         r.handle_line("help")
         assert "Did you mean" not in capsys.readouterr().out and r.failures == 0
+
+
+class TestHelpWord:
+    def test_help_after_a_command_shows_its_page(self, make_repl: ReplFactory,  # noqa: F811
+                                                 capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl()
+        for top in commands.REGISTRY.values():
+            if top.subcommands or not top.params:  # the others can take any word
+                for word in ("help", "--help", "-h"):
+                    capsys.readouterr()
+                    r.handle_line(f"{top.name} {word}")
+                    assert capsys.readouterr().out == help_for(capsys, top.name), (top.name, word)
+        r.handle_line("/resource save help")
+        assert capsys.readouterr().out == help_for(capsys, "/resource save")
+        assert r.failures == 0
+
+    def test_help_can_still_be_a_value(self, make_repl: ReplFactory, log_path: Path,  # noqa: F811
+                                       capsys: pytest.CaptureFixture[str]) -> None:
+        r = make_repl({"resources": [{"uri": "help", "name": "h"}]})
+        r.handle_line("/read help")
+        assert any(m.get("method") == "resources/read" for m in read_log(log_path))
+        r.handle_line("/resource bogus help")
+        assert "Unknown /resource subcommand" in capsys.readouterr().out
+
+    def test_a_page_names_the_other_commands_of_its_topic(self, capsys: pytest.CaptureFixture[str]) -> None:
+        for typed in ("/resource", "/resource save"):
+            out = help_for(capsys, typed)
+            assert "See also: /read, /templates, /subscribe, /unsubscribe, /app, /skills" in out
+        for top in commands.REGISTRY.values():
+            see = help_for(capsys, top.name).split("See also: ")[1].split("Topic:")[0].replace(",", " ").split()
+            assert see == [c.name for c in commands.in_group(top.group) if c is not top], top.name
 
 
 class TestWidth:

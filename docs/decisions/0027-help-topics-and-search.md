@@ -31,6 +31,9 @@ far") but not the command's name had no way to find it.
   (`cli.AT_PROMPT`, `cli.IN_CONFIG`).  Search and `/help --name` find them.
 - A topic may have other names (`/help tools` opens `calling`); Tab offers
   only its own.  Each page names related topics.
+- A command's page names the other commands of its topic.  `help`, `-h` or
+  `--help` after a command shows its page, but only when the words do not
+  fit the command: `/read help` still reads a resource called help.
 - A builtin typed without its slash (`help`, `?`) is an unknown tool, and
   the error names the command.
 - A server's tool wins over a topic of the same name, with a line saying
