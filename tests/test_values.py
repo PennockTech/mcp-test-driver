@@ -13,12 +13,17 @@ from typing import Any
 import pytest
 
 from mcp_test_driver.commands import display_tool_name
+from mcp_test_driver.negotiate import ConnectOptions, connect
+from mcp_test_driver.protocol import McpSession
+from mcp_test_driver.repl import Repl
+from mcp_test_driver.transport import HttpTransport
 from mcp_test_driver.tracelog import HISTORY
 from mcp_test_driver.values import (
     RefError,
     Result,
     ResultStore,
     Values,
+    completions,
     hint,
     keys_of,
     parse_ref,
@@ -385,3 +390,52 @@ def test_a_tool_cannot_be_named_like_a_reference() -> None:
 def test_keys_of_a_scalar() -> None:
     assert keys_of("abc") == [{"key": "", "type": "string", "detail": "3 characters"}]
     assert Values().variables == {}
+
+
+class TestEnvironment:
+    def test_one_variable_at_a_time(self, make_repl: ReplFactory, capsys: pytest.CaptureFixture[str],  # noqa: F811
+                                    monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.setenv("MTD_PLAIN", "plain value")
+        monkeypatch.setenv("MTD_SECRET", "hunter2")
+        r = make_repl({"tools": TOOLS})
+        out(capsys)
+        r.handle_line("$MCP.ENV.MTD_PLAIN")
+        assert out(capsys).strip() == '"plain value"'
+        for line in ("$MCP.ENV", "$MCP.ENV:keys", "$MCP"):  # names, never values
+            r.handle_line(line)
+            shown = out(capsys)
+            assert "hunter2" not in shown and ("MTD_SECRET" in shown or line == "$MCP"), line
+        assert ("$MCP.ENV.MTD_SECRET", "environment variable") in completions(r, "$MCP.ENV.MTD_S")
+        r.handle_line("echo dir=${MCP.ENV.MTD_PLAIN}/x")
+        assert '"dir": "plain value/x"' in out(capsys)
+        assert r.failures == 0
+        for line, why in [("$MCP.ENV.MTD_NOPE", "$MCP.ENV has no .MTD_NOPE; it is not set"),
+                          ("echo d=${MCP.ENV}", "not a value to send"),
+                          ("$e := $MCP.ENV", "part of the $MCP tree"),
+                          (f"/var save $MCP.ENV {tmp_path / 'e'}", "part of the $MCP tree")]:
+            r.handle_line(line)
+            assert why in out(capsys), line
+        assert not (tmp_path / "e").exists()
+
+    def test_tilde_slash_for_stdio_only(self, make_repl: ReplFactory, fake_http,  # noqa: ANN001, F811
+                                        capsys: pytest.CaptureFixture[str]) -> None:
+        home = str(Path.home())
+        r = make_repl({"tools": TOOLS})
+        out(capsys)
+        r.handle_line("echo repo=~/.personal")
+        shown = out(capsys)
+        assert f"~/ is your home directory: repo={home}/.personal" in shown
+        assert f'"repo": "{home}/.personal"' in shown
+        r.handle_line('echo repo="~/.personal"')
+        assert '"repo": "~/.personal"' in out(capsys)
+        srv = fake_http({"tools": TOOLS})
+        t = HttpTransport(srv.url, timeout=10)
+        t.trace = False
+        s = McpSession(t)
+        connect(s, ConnectOptions(era="handshake"))
+        h = Repl(s)
+        out(capsys)
+        h.handle_line("echo repo=~/.personal")
+        shown = out(capsys)
+        assert '"repo": "~/.personal"' in shown and "home directory" not in shown
+        t.close()

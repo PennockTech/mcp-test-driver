@@ -51,6 +51,10 @@ sends a value from one result in a later call (decision 0026); keep the
 single quotes, or the shell expands it first.  `$0` is the server's
 handshake response, there before any call: `-c '$0.capabilities'` or
 `-c '$0.instructions:text'` checks what it said it offers.
+`-c 'echo dir=${MCP.ENV.HOME}'` sends a variable from the driver's
+environment (decision 0028).  Against the stdio fake, an unquoted `~/`
+is expanded to the home directory, so quote a value that must reach the
+fake as typed.
 
 A tool with a `tool_scripts` entry can send notifications, server
 requests, MRTR results, task handles, stderr, or exit mid-call.

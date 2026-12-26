@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from . import commands
@@ -145,6 +146,13 @@ def resolve_ref(repl: Repl, text: str | Any) -> Any:
     from .values import resolve
 
     return resolve(repl, text)
+
+
+def _home() -> str | None:
+    try:
+        return str(Path.home())
+    except RuntimeError:
+        return None  # no home directory to be had: ~/ is sent as typed
 
 
 def show_node(repl: Repl, node: Any) -> None:
@@ -448,10 +456,15 @@ class Repl:
         state = self.cache.completion
         if name not in state.tool_names:
             raise commands.CommandError(unknown_tool(name))
+        # ~/ is a home directory only where the server shares this machine: stdio.
+        home = _home() if self.session.transport.kind == "stdio" else None
+        expanded: list[str] = []
         try:
-            arguments = parse_args(rest)
+            arguments = parse_args(rest, home, expanded)
         except (json.JSONDecodeError, ValueError) as exc:
             raise commands.CommandError(f"Could not parse arguments: {exc}") from exc
+        for key in expanded:
+            print(dim(f"~/ is your home directory: {sanitize(key)}={sanitize(arguments[key])}"))
         arguments = cast("dict[str, Any]", expand(self, arguments))
         headers = None
         if self.session.transport.kind == "http" and self.session.spec.has(Feature.METHOD_HEADERS):
