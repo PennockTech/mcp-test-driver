@@ -79,14 +79,14 @@ def _job_signals_raise() -> Generator[None]:
             signal.signal(s, signal.SIG_DFL)
 
 
-def _in_foreground() -> bool:
+def _in_foreground(tty: int | None = None) -> bool:
     try:
-        return os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()
+        return os.tcgetpgrp(sys.stdin.fileno() if tty is None else tty) == os.getpgrp()
     except OSError:  # not our controlling terminal, so no job control
         return True
 
 
-def _wait_for_foreground() -> None:
+def _wait_for_foreground(tty: int | None = None) -> None:
     """Stop, as a background job reading the terminal does, until in the foreground.
 
     readline saves the terminal's mode when a prompt opens and restores it at the end.  In
@@ -94,9 +94,18 @@ def _wait_for_foreground() -> None:
     """
     # Bounded because the kernel ignores the stop when no shell is left to resume us.
     for _ in range(10):
-        if _in_foreground():
+        if _in_foreground(tty):
             return
         signal.raise_signal(signal.SIGTTIN)
+
+
+_typed_ahead: list[str] = []
+
+
+def type_ahead(typed: bytes) -> None:
+    """Keep keys that were read while looking for others, for the next prompt."""
+    if typed and sys.stdin.isatty():
+        _typed_ahead.append(typed.decode(errors="replace").replace("\r", "\n"))
 
 
 def read_line(prompt: str, on_resume: Callable[[], str] | None = None) -> str:
@@ -106,6 +115,15 @@ def read_line(prompt: str, on_resume: Callable[[], str] | None = None) -> str:
     """
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return input(prompt)
+    if _typed_ahead:
+        line, newline, rest = "".join(_typed_ahead).partition("\n")
+        _typed_ahead[:] = [rest] if rest else []
+        if newline:
+            print(prompt + line)
+            return line
+        from .completion import schedule_restore_input
+        _typed_ahead.clear()
+        schedule_restore_input(line)
     with _no_keys():
         return _read_line(prompt, on_resume)
 
@@ -145,10 +163,10 @@ _open_keys: Keys | None = None
 class Keys:
     """The terminal, giving each key as it is pressed and echoing none.  Made by keys()."""
 
-    def __init__(self, *, take_interrupt: bool) -> None:
-        self._fd = sys.stdin.fileno()
+    def __init__(self, tty: int | None = None) -> None:
+        self._fd = sys.stdin.fileno() if tty is None else tty
+        self._discard = tty is None
         self._saved = termios.tcgetattr(self._fd)
-        self._take_interrupt = take_interrupt
         self._signals: list[signal.Signals] = []
         self._on = False
 
@@ -159,6 +177,13 @@ class Keys:
                 and m.lastgroup is None and (more := self._read(_ESCAPE_SECS)):
             data += more
         return _ESCAPE.sub(b"", data).decode(errors="replace")
+
+    def read_all(self) -> bytes:
+        """The keys pressed since the last call, just as the terminal sends them."""
+        data = b""
+        while more := self._read(0):
+            data += more
+        return data
 
     def _read(self, secs: float) -> bytes:
         if not select.select([self._fd], [], [], secs)[0]:
@@ -172,7 +197,7 @@ class Keys:
         return data
 
     def start(self) -> None:
-        _wait_for_foreground()
+        _wait_for_foreground(self._fd)
         self._on = True
         # A signal the parent ignores stays ignored (a shell without job control).
         self._signals = [s for s in (signal.SIGTSTP, signal.SIGCONT) if signal.getsignal(s) is signal.SIG_DFL]
@@ -181,12 +206,13 @@ class Keys:
         self._set_mode()
 
     def finish(self) -> None:
-        """Give the terminal back as it was.  Keys not looked at yet are not meant for the prompt."""
+        """Give the terminal back as it was."""
         self._on = False
         self._set_mode()
         for s in self._signals:
             signal.signal(s, signal.SIG_DFL)
-        termios.tcflush(self._fd, termios.TCIFLUSH)
+        if self._discard:  # keys not looked at yet are not meant for the prompt
+            termios.tcflush(self._fd, termios.TCIFLUSH)
 
     def _on_job_signal(self, signum: int, frame: FrameType | None) -> None:
         if signum == signal.SIGTSTP:
@@ -198,7 +224,7 @@ class Keys:
             self._on = on
         # SIGSTOP cannot be caught, so on SIGCONT too: the shell may have changed the mode since.
         if self._on:
-            _wait_for_foreground()
+            _wait_for_foreground(self._fd)
             self._set_mode()
 
     def _set_mode(self) -> None:
@@ -207,8 +233,6 @@ class Keys:
             lflag &= ~(termios.ICANON | termios.ECHO)
             cc = list(cc)
             cc[termios.VMIN], cc[termios.VTIME] = 1, 0
-            if self._take_interrupt:
-                cc[termios.VINTR] = bytes([os.fpathconf(self._fd, "PC_VDISABLE") & 0xFF])
         mode = [iflag, oflag, cflag, lflag, ispeed, ospeed, cc]
         while True:
             try:
@@ -220,29 +244,35 @@ class Keys:
 
 
 @contextmanager
-def keys(*, take_interrupt: bool) -> Generator[Keys | None]:
+def keys(tty: int | None = None) -> Generator[Keys | None]:
     """Take single keys from the terminal for a while; None if standard input is not ours to read.
 
-    take_interrupt makes Ctrl-C a key like any other.  Otherwise the terminal turns it into a
-    signal for every process in the foreground, which includes a server we started.
-    """
+    With `tty`, take them from there, and stop until we are in the foreground if we are not.
+    Keys that are not looked at then stay for whoever reads next.  Ctrl-C and Ctrl-Z are
+    signals still, not keys."""
     global _open_keys
-    if not (sys.stdin.isatty() and _in_foreground()):
+    if tty is None and not (sys.stdin.isatty() and _in_foreground()):
         yield None
         return
-    k = Keys(take_interrupt=take_interrupt)
-    try:
-        _open_keys = k
-        k.start()
-        yield k
-    finally:
-        _open_keys = None
-        k.finish()
+    with _no_keys():
+        outer = _open_keys
+        try:
+            k = Keys(tty)
+        except termios.error:  # the terminal has gone
+            yield None
+            return
+        try:
+            _open_keys = k
+            k.start()
+            yield k
+        finally:
+            _open_keys = outer
+            k.finish()
 
 
 @contextmanager
 def _no_keys() -> Generator[None]:
-    """A prompt while keys() is in use needs the terminal's own mode, and Ctrl-C as a signal."""
+    """A prompt while keys() is in use needs the terminal's own mode."""
     k = _open_keys
     if k is None:
         yield
