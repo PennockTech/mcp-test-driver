@@ -15,7 +15,7 @@ import pytest
 from mcp_test_driver import commands, helptext
 from mcp_test_driver.completion import CompletionState, make_completer
 from mcp_test_driver.sanitize import sanitize
-from mcp_test_driver.topics import TOPICS
+from mcp_test_driver.topics import TOPICS, Topic
 from tests.test_repl import ReplFactory, make_repl  # noqa: F401  (a fixture)
 
 TOOLS = [
@@ -74,6 +74,22 @@ class TestOverview:
 
 
 class TestTopics:
+    def test_topics_page_lists_each_with_its_sentence_in_order(self, capsys: pytest.CaptureFixture[str]) -> None:
+        out = help_for(capsys, "topics")
+        assert re.findall(r"^  /help (\w+)  +\S", out, re.MULTILINE)[:len(TOPICS)] == sorted(TOPICS)
+        assert all(t.summary in out for t in TOPICS.values())
+
+    def test_a_topic_needs_a_sentence(self) -> None:
+        for summary in ("", "not a sentence"):
+            with pytest.raises(ValueError, match="'x': summary must be a short sentence"):
+                Topic("x", summary)
+
+    def test_a_tool_called_topics_does_not_hide_the_page(self, capsys: pytest.CaptureFixture[str]) -> None:
+        state = CompletionState.from_tools([{"name": "topics", "description": "A tool"}])
+        out = help_for(capsys, "topics", state)
+        assert "A tool" in out and "/help topic topics" in out
+        assert "/help calling" in help_for(capsys, "topic topics", state)
+
     def test_lead_commands_are_in_their_topic(self) -> None:
         for t in TOPICS.values():
             assert set(t.lead) <= {c.name for c in commands.in_group(t.name)}, t.name
@@ -98,7 +114,7 @@ class TestTopics:
                 for _ in range(3):  # so that $3 and $-2 exist, and $ is the reply
                     r.handle_line("echo")
                 for typed in form.split("  "):
-                    r.handle_line(typed.replace("TOOL", "echo").replace("jq .", "cat"))
+                    r.handle_line(typed.replace("TOOL", "echo").replace("jq .", "cat").replace("less", "cat"))
                     assert r.failures == 0, (typed, capsys.readouterr().out)
 
 
@@ -165,7 +181,7 @@ class TestSearch:
     @pytest.mark.parametrize("words", ["zzbogus", "how do i", "\x1b[31mzz"])
     def test_nothing_found(self, capsys: pytest.CaptureFixture[str], words: str) -> None:
         out = help_for(capsys, words)
-        assert "Nothing matches" in out and "\x1b" not in out
+        assert "Nothing matches" in out and "/help topics" in out and "\x1b" not in out
 
 
 class TestRestoreAndTab:
@@ -195,7 +211,7 @@ class TestRestoreAndTab:
         return out
 
     def test_tab_offers_topics_first_then_everything(self) -> None:
-        assert self.tab("/help ") == sorted([*TOPICS, "all"])
+        assert self.tab("/help ") == sorted([*TOPICS, "all", "topics"])
         assert self.tab("/help ec") == ["echo"]
         assert self.tab("/help /res") == ["/resource", "/result"]
         assert self.tab("/help topic re") == ["resources", "results"]

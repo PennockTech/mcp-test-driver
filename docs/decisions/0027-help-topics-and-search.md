@@ -16,6 +16,9 @@ far") but not the command's name had no way to find it.
   fit, up to four; one label per topic when two do not fit.  It stays
   within 24 lines at 50 columns or more.  A panel's title is the command
   that opens the topic (`/help results`), so it explains itself.
+- `/help topics` lists the topics alphabetically, each with a sentence on
+  what it covers.  The sentence is part of the topic's definition, and a
+  topic without one is refused at import.
 - Without a terminal, `/help` is `/help all`: every command on a line of
   its own, never wrapped, for `grep`.
 - `/help WORDS`, when the words name nothing, searches topics, commands,

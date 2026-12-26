@@ -16,7 +16,7 @@ from . import commands
 from .color import bold, cyan_out, dim, green, red, yellow
 from .messages import JsonObject, as_obj
 from .sanitize import safe_json, sanitize, sanitize_any
-from .topics import ALL, TOPICS, Topic
+from .topics import ALL, INDEX, TOPICS, Topic
 from .values import MCP
 
 if TYPE_CHECKING:
@@ -56,10 +56,11 @@ def _has_help_keys() -> bool:
 
 
 def _more_help() -> list[str]:
-    rows = [("/help NAME", "a command or tool"), ("/help WORDS", "search"), ("/help all", "every command")]
+    rows = [("/help topics", "what each topic is"), ("/help NAME", "a command or tool"), ("/help WORDS", "search"),
+            ("/help all", "every command")]
     if _has_help_keys():
         rows.append(("F1, Esc-h", "help on this line"))
-    return [f"{bold(f'{left:<11}')}  {right}" for left, right in rows]
+    return [f"{bold(f'{left:<12}')}  {right}" for left, right in rows]
 
 
 def _flow(topic: Topic, width: int, *, inline: bool = False) -> list[str]:
@@ -122,9 +123,9 @@ def _narrow_overview(width: int) -> list[str]:
     for t in TOPICS.values():
         for i, line in enumerate(_flow(t, max(width - label, 20), inline=True)):
             out.append((cyan_out(f"/help {t.name}".ljust(label)) if i == 0 else " " * label) + bold(line))
-    keys = f"     {bold('F1, Esc-h')}: this line" if _has_help_keys() else ""
-    return [*out, "", f"{bold('/help NAME')}: command or tool  {bold('/help WORDS')}: search",
-            f"{bold('/help all')}: every command{keys}"]
+    keys = [f"{bold('F1, Esc-h')}: help on this line"] if _has_help_keys() else []
+    return [*out, f"{bold('/help topics')}: what each is  {bold('/help all')}: commands",
+            f"{bold('/help NAME')}: command or tool  {bold('/help WORDS')}: search", *keys]
 
 
 def _row(left: str, text: str, *, width: int | None = None) -> None:
@@ -155,6 +156,14 @@ def show_topic_help(topic: Topic) -> None:
         if cmd.subcommands:
             print(" " * _COL + dim(", ".join(cmd.subcommands)))
     print(dim(f"\n  How to type one: /help {cmds[0].name}\n"))
+
+
+def show_topics() -> None:
+    """What each topic covers, in alphabetical order, by the command that opens it."""
+    print()
+    for name in sorted(TOPICS):
+        _row(f"/help {name}", TOPICS[name].summary)
+    print(dim("\n  /help names the commands in each topic.\n"))
 
 
 def show_all_help() -> None:
@@ -282,7 +291,7 @@ def show_tool_help(state: CompletionState, name: str) -> None:
 
 # ── finding help from what was typed ───────────────────────────────────
 
-# `/help topic NAME` reaches a topic, or `all`, past a tool of that name.
+# `/help topic NAME` reaches a topic, `topics` or `all`, past a tool of that name.
 _TOPIC = "topic"
 
 
@@ -318,7 +327,7 @@ def show_context_help_for(state: CompletionState, text: str) -> None:
         pass
     elif _is_tool_line(state, text):
         _show_tool_line_help(state, parts)
-        if len(parts) == 1 and (first in TOPICS or first == ALL):
+        if len(parts) == 1 and (first in TOPICS or first in (ALL, INDEX)):
             print(dim(f"  There is a help topic called {first} too: /help {_TOPIC} {first}"))
     elif len(parts) == 1 and _show_named_topic(first):
         pass
@@ -331,6 +340,9 @@ def show_context_help_for(state: CompletionState, text: str) -> None:
 def _show_named_topic(name: str) -> bool:
     if name.lower() == ALL:
         show_all_help()
+        return True
+    if name.lower() == INDEX:
+        show_topics()
         return True
     topic = TOPICS.get(name.lower())
     if topic is not None:
@@ -448,7 +460,7 @@ def search(query: str, entries: list[Entry]) -> list[Entry]:
 def show_search(state: CompletionState, query: str) -> None:
     ours, tools = search(query, _entries()), search(query, _tool_entries(state))
     if not ours and not tools:
-        print(f"\n  Nothing matches {sanitize(query.strip())!r}.  " + dim("/help lists the topics, /list the tools.\n"))
+        print(f"\n  Nothing matches {sanitize(query.strip())!r}.  " + dim("/help topics lists the topics, /list the tools.\n"))
         return
     print()
     for e in ours[:_MAX_FOUND]:

@@ -13,7 +13,7 @@ from typing import Any, Protocol, cast
 from . import commands, versions
 from .features import APP_MIME, app_uri, resource_names
 from .sanitize import sanitize
-from .topics import ALL, TOPICS
+from .topics import ALL, INDEX, TOPICS
 
 
 class ReadlineModule(Protocol):
@@ -218,7 +218,7 @@ def _with_notes(rl: ReadlineModule, notes: dict[str, str]) -> list[str]:
 
 def help_words() -> dict[str, str]:
     """What /help takes besides commands and tools, each with a note."""
-    return {**{t.name: t.summary for t in TOPICS.values()}, ALL: "every command, one per line"}
+    return {**{t.name: t.summary for t in TOPICS.values()}, INDEX: "what each topic covers", ALL: "every command, one per line"}
 
 
 def _help_matches(rl: ReadlineModule, state: CompletionState, before: list[str], text: str, idx: int) -> list[str]:

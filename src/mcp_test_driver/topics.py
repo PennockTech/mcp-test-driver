@@ -17,6 +17,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Topic:
     name: str
+    # A short sentence on what the topic covers: its line in `/help topics`, on its own page and in Tab.
     summary: str
     # What to show under the title in the panels, when commands are not the whole story.
     panel: str = ""
@@ -27,13 +28,19 @@ class Topic:
     # Other words people may search for; never shown.
     also: str = ""
 
+    def __post_init__(self) -> None:
+        if not (self.summary[:1].isupper() and self.summary.endswith(".")):
+            raise ValueError(f"help topic {self.name!r}: summary must be a short sentence saying what it covers")
+
 
 # What `/help` takes for every command, where a topic's name would go.
 ALL = "all"
+# ... and for the list of the topics.
+INDEX = "topics"
 
 TOPICS: dict[str, Topic] = {t.name: t for t in (
     Topic(
-        "calling", "call the server's tools",
+        "calling", "Call the server's tools: arguments, listing them, tasks.",
         panel="TOOL key=val",
         forms=(
             ("TOOL", "call it with no arguments"),
@@ -47,28 +54,29 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
         also="tool arguments invoke run syntax boolean integer string list dict",
     ),
     Topic(
-        "results", "every response gets a number; use it again by name",
+        "results", "Look back at responses, and reuse values from them with $.",
         panel="$  $3  $name  $ | jq .",
         forms=(
-            ("$", "the latest result"),
+            ("$", "the latest result; every response gets a number"),
             ("$3  $-2", "result 3; the one before the latest"),
             ("$.items[0].name", "a value inside it; Tab completes the keys"),
             ("$:keys", "what is inside; also :length, :text and :raw (the whole response)"),
             ("$name := $", "keep it under a name"),
-            ("$ | jq .", "pipe it to a command; |! instead of | for a pager"),
+            ("$ | jq .", "pipe it to a command"),
+            ("$ |! less", "pipe it to a pager, which gets the terminal"),
             ("TOOL key=${.id}", "send part of it to a tool"),
         ),
         lead=("/result", "/var", "/let"),
         also="list all so far response answer output previous earlier variable reference pipe next page",
     ),
-    Topic("resources", "read, save and watch what the server publishes",
+    Topic("resources", "Read, save and watch resources; also skills and apps.",
           lead=("/resource", "/read", "/templates", "/subscribe", "/unsubscribe"), also="file uri watch"),
-    Topic("prompts", "the server's prompt templates", lead=("/prompts", "/prompt")),
-    Topic("server", "what the server is and offers", lead=("/info", "/features", "/discover", "/server-card", "/icon", "/ping")),
-    Topic("checks", "test how the server behaves", lead=("/check", "/probe", "/matrix"),
+    Topic("prompts", "List and fetch the server's prompts; complete arguments.", lead=("/prompts", "/prompt")),
+    Topic("server", "See what the server is and offers; ping it, listen to it.", lead=("/info", "/features", "/discover", "/server-card", "/icon", "/ping")),
+    Topic("checks", "Test how the server behaves, and list the problems found.", lead=("/check", "/probe", "/matrix"),
           also="conformance diagnose problem error warning"),
-    Topic("client", "what we tell the server we can do", lead=("/client", "/roots", "/sampling", "/elicitation"), also="capability"),
-    Topic("protocol", "see the JSON-RPC traffic, and send your own", lead=("/trace", "/send", "/notify", "/raw"),
+    Topic("client", "Choose which capabilities we declare to the server.", lead=("/client", "/roots", "/sampling", "/elicitation"), also="capability"),
+    Topic("protocol", "Trace the JSON-RPC traffic, and send your own messages.", lead=("/trace", "/send", "/notify", "/raw"),
           also="message wire debug"),
-    Topic("session", "log in, reconnect, leave", lead=("/auth", "/reconnect")),
+    Topic("session", "Log in, reconnect, refresh the lists, leave.", lead=("/auth", "/reconnect")),
 )}
