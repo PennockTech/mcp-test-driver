@@ -23,6 +23,12 @@ hold secrets that must not reach a server unasked.
 - For a stdio server, an unquoted top-level `key=~/…` has its `~`
   replaced by the home directory, and a dim line shows the result.
   The server runs on this machine, so the path means the same to it.
+  Tab after `key=~/` completes the files there, keeping `~/` as typed,
+  with a `/` after a directory so Tab can carry on.  A name the parser
+  would split or read differently unquoted (whitespace, commas, quotes,
+  brackets, backslashes) is not offered, since quoting it would make
+  `~` literal, and nor is one holding control or bidi characters.
+  Hidden files are offered only after a typed `.`.
 - Left as typed: bare `$HOME` (decision 0026), `~` alone, `~user/`, a
   quoted value (`repo="~/x"`), a value inside a list or object, the
   JSON form, and every value sent to an HTTP server.

@@ -76,7 +76,7 @@ mcp> $leftwards.results[0].name
   environment can hold secrets.  For a stdio server, which runs on
   this machine, an unquoted value starting `~/` has the `~` replaced
   by your home directory, as a shell would (`repo=~/.personal`), and a
-  dim line shows what was sent.  Quote it (`repo="~/x"`) to send it as
+  dim line shows what was sent; Tab after `~/` completes file names.  Quote it (`repo="~/x"`) to send it as
   typed; `~user/`, bare `$HOME` and HTTP servers are never expanded
   (decision 0028).
 - The hint shows only at an interactive prompt; `/hints off` hides it.

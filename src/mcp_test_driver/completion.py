@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from functools import partial
@@ -185,6 +187,45 @@ def set_value_source(source: ValueSource | None) -> None:
     value_source = source
 
 
+# The home directory that ~/ stands for in a tool argument (decision 0028): set only for a
+# stdio server, which shares this machine, so Tab offers local files only where they mean something.
+home: str | None = None
+
+
+def set_home(path: str | None) -> None:
+    global home
+    home = path
+
+
+# A name the argument parser would split or read differently unquoted, and a quote would make
+# ~ literal, so such names are not offered: whitespace, commas, quotes, brackets, backslashes.
+_BREAKS_A_VALUE = re.compile(r"""[\s,"'\[\]{}\\]""")
+
+
+def _home_matches(key: str, partial: str) -> list[str]:
+    """`key=~/sr` completes to the entries of the home directory; a directory ends in `/`."""
+    if home is None:
+        return []
+    head, _, stem = partial[2:].rpartition("/")
+    try:
+        entries = list(os.scandir(os.path.join(home, head)))
+    except OSError:
+        return []
+    out = []
+    for e in entries:
+        name = e.name
+        if not name.startswith(stem) or (name.startswith(".") and not stem.startswith(".")):
+            continue
+        if sanitize(name) != name or _BREAKS_A_VALUE.search(name):
+            continue  # control characters, bidi overrides, or a name that cannot be typed bare
+        try:
+            slash = "/" if e.is_dir() else ""
+        except OSError:
+            slash = ""
+        out.append(f"{key}=~/{head + '/' if head else ''}{name}{slash}")
+    return sorted(out)
+
+
 def _open_reference(text: str) -> int:
     """Where an unclosed `${` starts in a tool argument word (`cursor=${.next`), or -1."""
     at = text.rfind("${")
@@ -357,6 +398,10 @@ def make_completer(state: CompletionState):  # noqa: ANN201
 def _tool_arg_matches(state: CompletionState, tool: str, text: str) -> list[str]:
     if "=" in text:
         key, _, partial = text.partition("=")
+        if partial.startswith("~/"):
+            return _home_matches(key, partial)
+        if partial == "~" and home is not None:
+            return [f"{key}=~/"]
         enum = state.arg_enums.get(f"{tool}:{key}")
         if not enum:
             return []

@@ -198,10 +198,11 @@ class Repl:
         self.interactive = False
         # The opt-in history file (decision 0025), read and written only by run().
         self.history: HistoryFile | None = None
-        from .completion import set_value_source
+        from .completion import set_home, set_value_source
         from .values import completions
 
         set_value_source(partial(completions, self))
+        set_home(_home() if session.transport.kind == "stdio" else None)
         self.last_probe: list[Any] = []
         # Tool calls returning a task handle are followed to the result.
         self.follow_tasks = True

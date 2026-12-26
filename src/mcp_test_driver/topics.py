@@ -55,7 +55,7 @@ TOPICS: dict[str, Topic] = {t.name: t for t in (
             ('TOOL {"key": "val"}', "all the arguments as one JSON object"),
             ("TOOL key=${.id}", "a value from an earlier result (/help results)"),
             ("TOOL dir=${MCP.ENV.HOME}", "a variable from the driver's own environment, for any server"),
-            ("TOOL repo=~/src", "stdio servers only: an unquoted ~/ is your home directory"),
+            ("TOOL repo=~/src", "stdio servers only: an unquoted ~/ is your home directory; Tab completes files"),
         ),
         lead=("/list",),
         also="tool arguments invoke run syntax boolean integer string list dict environment env home tilde",

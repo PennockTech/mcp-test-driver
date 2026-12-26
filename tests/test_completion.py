@@ -190,6 +190,25 @@ class TestMakeCompleter:
         state = CompletionState.from_tools(SAMPLE_TOOLS)
         assert _complete(state, "unicode_search detail=f") == ["detail=full"]
 
+    def test_home_files_for_stdio(self, tmp_path, monkeypatch) -> None:  # noqa: ANN001
+        from mcp_test_driver import completion
+
+        for d in ("src", "src/deep", ".config"):
+            (tmp_path / d).mkdir()
+        for f in ("notes.txt", "src/a.py", "a b.txt", "a,b", "evil\x1b[31m", "rtl\u202eexe", ".hidden"):
+            (tmp_path / f).write_text("")
+        state = CompletionState.from_tools(SAMPLE_TOOLS)
+        monkeypatch.setattr(completion, "home", None)
+        assert _complete(state, "unicode_search q=~/") == []  # not a stdio server
+        monkeypatch.setattr(completion, "home", str(tmp_path))
+        assert _complete(state, "unicode_search q=~") == ["q=~/"]
+        assert _complete(state, "unicode_search q=~/") == ["q=~/notes.txt", "q=~/src/"]
+        assert _complete(state, "unicode_search q=~/s") == ["q=~/src/"]  # Tab carries on from the /
+        assert _complete(state, "unicode_search q=~/src/") == ["q=~/src/a.py", "q=~/src/deep/"]
+        assert _complete(state, "unicode_search q=~/.") == ["q=~/.config/", "q=~/.hidden"]
+        assert _complete(state, "unicode_search q=~/nowhere/x") == []
+        assert _complete(state, "unicode_search detail=f") == ["detail=full"]  # enums as before
+
     def test_tool_command_argument(self) -> None:
         state = CompletionState.from_tools(SAMPLE_TOOLS)
         assert _complete(state, "/describe unicode_l") == ["unicode_lookup_char"]
