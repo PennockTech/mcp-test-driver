@@ -11,10 +11,11 @@ src/mcp_test_driver/
   repl.py        the interactive loop, SessionCache (lists), task following
   commands/      builtin /commands: base.py (Command, grammar, registry), one module per area
   completion.py  readline tab-completion, help keybindings, ReadlineModule Protocol
-  lineinput.py   read_line(): input() that survives Ctrl-Z and fg
+  lineinput.py   read_line(), keys(): a line or single keys, across Ctrl-Z and fg
   helptext.py    /help: overview, topics, commands, tools, search
   topics.py      the help topics commands are grouped in
   protocol.py    McpSession: receive loop, per-revision framing, MRTR, dispatch
+  events.py      the Events extension, for /event: subscriptions, their limits, sampling
   subscriptions.py  subscriptions/listen requests, for /listen and /resource subscribe
   negotiate.py   era and revision selection; fallback to initialize, then HTTP+SSE
   versions.py    registry of spec revisions: methods, capabilities, features
@@ -87,6 +88,21 @@ Over HTTP each has a stream of its own, which the transport treats
 differently (`HttpTransport.open_ended`): silence is not a timeout, the
 size limit is per event, a dead stream of another request does not wait
 for it, and Ctrl-C or a timeout elsewhere leaves it open.
+
+An `events/stream` request goes further, since a server may send events
+faster than anyone reads: over HTTP the reader thread hands each message
+to the request's `intake()` before it reaches the transport's queue, which
+has no bound.  `events.Subscription` counts it, and queues it if the
+limits and the sampling allow; when a limit ends the subscription the
+reader closes the stream at once.  `EventHub` (`Repl.events`) polls,
+shows and reports on the main thread, before a prompt or in
+`/event watch` ([decision 0029](../decisions/0029-event-limits-are-announced.md)).
+
+`/event watch` takes single keys through `lineinput.keys()`, which changes
+the terminal's mode and always puts it back: at the end, on Ctrl-Z, and
+around a prompt that a server's request opens.  On stdio it also makes
+Ctrl-C a key, since the signal would reach the server as well.
+`McpSession.while_waiting` lets a key stop a request that is under way.
 
 One handler serves both eras: handshake-era server requests and the
 `inputRequests` of a 2026-07-28 `InputRequiredResult` (MRTR) go through

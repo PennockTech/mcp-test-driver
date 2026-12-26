@@ -12,6 +12,7 @@ Assume the server is hostile.  Tests for these defences are in
 | Shadowing a builtin with a tool named `/quit` | Builtins own the `/` prefix; it is stripped from tool names | `commands/base.py` |
 | Memory exhaustion | 16 MiB cap per stdio line, HTTP body and SSE stream; 1 MiB for fetched documents; 100-page cap on lists | `transport/base.py`, `fetch.py`, `protocol.py` |
 | Hanging the client | Read timeout (`--timeout`, 120 s) that holds mid-line; 10 s connect timeout | `transport/stdio.py`, `transport/http.py` |
+| Flooding with events or notifications | Each event subscription has a bounded queue and printing limits, and says what they left out; what arrives while idle is handled for two seconds at most before a prompt | `events.py`, `protocol.py` |
 | SSRF by redirect | Redirects are never followed; a 3xx is an error | `transport/http.py`, `fetch.py` |
 | SSRF or credential theft by naming another host | The HTTP+SSE `endpoint` must be same-origin; metadata fetches are GET-only, HTTPS except loopback, with no credentials | `transport/http_sse.py`, `fetch.py` |
 | SSRF by a `$ref` in a tool's `outputSchema` | Only references within the schema are followed; a remote one is noted and never fetched | `checks.py` |

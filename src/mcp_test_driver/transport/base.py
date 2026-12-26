@@ -120,6 +120,7 @@ class Transport(Protocol):
     trace: bool
     wire: WireProfile
     kind: TransportKind
+    timeout: float  # seconds receive() waits unless told otherwise
     # How OAuth answers a challenge (HTTP only; always None on stdio).
     auth: AuthProvider | None
     # Batches received, for diagnostics.
@@ -225,9 +226,14 @@ def trace_send(payload: Payload, note: str = "", *, show: bool = True) -> None:
         eprint(cyan(f">>> {_cut(json.dumps(payload))}{suffix}"))
 
 
-def trace_recv(msg: object, note: str = "", *, show: bool = True) -> None:
-    """Record a received message in the trace history, and print it if `show`."""
-    HISTORY.record("<<<", msg, note)
+def trace_recv(msg: object, note: str = "", *, show: bool = True, record: bool = True) -> None:
+    """Record a received message in the trace history, and print it if `show`.
+
+    An event of the Events extension is recorded when it comes and printed when it is
+    shown, so that the limits on showing events hold for the trace too."""
+    if record:
+        HISTORY.record("<<<", msg, note)
+        show = show and not (isinstance(msg, dict) and msg.get("method") == "notifications/events/event")
     if show:
         suffix = f"  {note}" if note else ""
         eprint(yellow(f"<<< {_cut(json.dumps(msg))}{suffix}"))

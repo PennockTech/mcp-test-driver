@@ -26,8 +26,9 @@ if TYPE_CHECKING:
 
 APPS_EXTENSION = "io.modelcontextprotocol/ui"
 SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
+EVENTS_EXTENSION = "io.modelcontextprotocol/events"
 APP_MIME = "text/html;profile=mcp-app"
-_KNOWN_EXTENSIONS = {APPS_EXTENSION, SKILLS_EXTENSION, TASKS_EXTENSION}
+_KNOWN_EXTENSIONS = {EVENTS_EXTENSION, APPS_EXTENSION, SKILLS_EXTENSION, TASKS_EXTENSION}
 
 
 def app_uri(tool: dict[str, Any]) -> str | None:
@@ -104,6 +105,8 @@ def facilities(session: McpSession, lists: dict[str, list[dict[str, Any]]],
         parts.append("not declared")
     out.append(Facility("apps", "yes" if apps_declared or parts else "no", ", ".join(parts), "/app"))
     out.append(Facility("skills", "yes" if SKILLS_EXTENSION in exts else "no", "", "/skills"))
+
+    out.append(Facility("events", "yes" if EVENTS_EXTENSION in exts else "no", "", "/event"))
 
     found = icons.collect(session, lists)
     if server_card is not None and server_card.card is not None:

@@ -157,6 +157,25 @@ and the two transport pages:
 
 - **`server/discover`** (2026-07-28): live discovery of versions and
   capabilities over the MCP connection itself.
+- **Events** (SEP-3415, an extension in Beta, for 2026-07-28 and later;
+  schema in [specs/ext-events/](specs/ext-events/)):
+  - Not related to resource subscriptions.  `events/list` names event
+    types, each with its arguments, the shape of its data, and the ways it
+    is delivered: any of `poll`, `push` and `webhook`.
+  - A subscription is an event type, arguments and a cursor.  No cursor
+    means from now; `maxAgeMs` limits how far back a replay goes.
+  - **Poll:** `events/poll` returns events, the next cursor and
+    `nextPollMs`; `hasMore` means ask again at once.  At least a second
+    lies between polls otherwise.
+  - **Push:** `events/stream` stays open.  Its notifications name the
+    request in `_meta` like those of `subscriptions/listen`: `active`
+    first, then `event`, `heartbeat`, `error` (passing) and `terminated`
+    (final).  Over HTTP, silence for three heartbeats means it is dead.
+  - `truncated: true` (events were skipped) and a null cursor (nothing
+    can be replayed) are normal, not faults.
+  - The same `eventId` may come twice on a subscription, so clients drop
+    repeats.
+  - Its error codes are -32023 to -32027.
 - **Server Cards** (SEP-2127, an extension, not core):
   - The recommended location is `<streamable-http-url>/server-card`.
   - The only well-known path defined is `/.well-known/ai-catalog.json`, an

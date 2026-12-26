@@ -48,6 +48,7 @@ new decision supersedes one.
 | [0026](decisions/0026-references-in-tool-arguments.md) | `${ref}` in a tool line's argument values sends the value it names (by value when it is the whole argument, as text inside longer text); bare `$` there stays literal; `$${` is a literal `${`. |
 | [0027](decisions/0027-help-topics-and-search.md) | `/help` is panels of names that fit a screen, titled with the command that opens each topic; topics, pages and search are built from the command declarations, and words that name nothing are searched for. |
 | [0028](decisions/0028-local-environment-in-tool-arguments.md) | The local environment reaches a tool line only when named: `${MCP.ENV.NAME}` for any server, an unquoted leading `~/` for stdio servers; `$MCP.ENV` alone shows names, never values. |
+| [0029](decisions/0029-event-limits-are-announced.md) | Events are bounded, and whatever a limit or sampling leaves out is said when it happens, with its count and that limit; sampling is by event ID; `/event` diagnoses events and does not wire systems together. |
 
 Record a new decision when a change sets a rule that later work must
 respect, or reverses one above: copy

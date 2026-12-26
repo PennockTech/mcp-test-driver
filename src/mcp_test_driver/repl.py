@@ -18,6 +18,7 @@ from .completion import (
     setup_readline,
 )
 from .diagnostics import Level, print_findings
+from .events import EventHub
 from .fetch import JsonFetcher
 from .helptext import asks_for_help, show_command_help, text_width, unknown_command, unknown_tool
 from .lineinput import read_line
@@ -86,11 +87,13 @@ class SessionCache:
         return self.lists.get("prompts", [])
 
     def rebuild_completion(self) -> None:
-        skills = self.completion.skill_targets  # from /skills, not from these lists
+        # From /skills and /event, not from these lists.
+        skills, events = self.completion.skill_targets, self.completion.events
         self.completion = CompletionState.from_tools(
             self.tools, prompts=self.prompts, resources=self.resources
         )
         self.completion.skill_targets = skills
+        self.completion.events = events
 
     @classmethod
     def build(cls, session: McpSession) -> SessionCache:
@@ -208,6 +211,7 @@ class Repl:
         self.follow_tasks = True
         # skills/list entries by URI, for digest checks.
         self.skills: dict[str, dict[str, Any]] = {}
+        self.events = EventHub(session)
         # Commands that failed (transport or JSON-RPC errors), for --exec.
         self.failures = 0
         session.notification_listeners.append(self._on_notification)
@@ -224,6 +228,8 @@ class Repl:
         kinds = _LIST_CHANGED.get(str(msg.get("method")))
         if kinds:
             self.cache.stale.update(kinds)
+        if msg.get("method") == "notifications/events/list_changed":
+            self.events.forget()
 
     def banner(self) -> None:
         server_name = sanitize(str(self.session.server_info.get("name", "MCP server")))
@@ -263,6 +269,7 @@ class Repl:
                 if line and not self.handle_line(line):
                     break
         finally:
+            self.events.close()
             if keeping and self.history is not None:
                 self.history.save()
 
@@ -282,6 +289,7 @@ class Repl:
             self.cache.rebuild_completion()
             setup_readline(self.cache.completion)
             print(dim("(lists refreshed after list_changed)"))
+        self.events.before_prompt()
         self.flush_findings()
 
     def flush_findings(self) -> None:
@@ -453,10 +461,8 @@ class Repl:
     def refresh_readline(self) -> None:
         setup_readline(self.cache.completion)
 
-    def invoke_tool(self, name: str, rest: str) -> None:
-        state = self.cache.completion
-        if name not in state.tool_names:
-            raise commands.CommandError(unknown_tool(name))
+    def arguments(self, rest: str) -> dict[str, Any]:
+        """`key=val ...` or a JSON object, with ~/ and ${ref} replaced: what a tool or an event type takes."""
         # ~/ is a home directory only where the server shares this machine: stdio.
         home = _home() if self.session.transport.kind == "stdio" else None
         expanded: list[str] = []
@@ -466,7 +472,13 @@ class Repl:
             raise commands.CommandError(f"Could not parse arguments: {exc}") from exc
         for key in expanded:
             print(dim(f"~/ is your home directory: {sanitize(key)}={sanitize(arguments[key])}"))
-        arguments = cast("dict[str, Any]", expand(self, arguments))
+        return cast("dict[str, Any]", expand(self, arguments))
+
+    def invoke_tool(self, name: str, rest: str) -> None:
+        state = self.cache.completion
+        if name not in state.tool_names:
+            raise commands.CommandError(unknown_tool(name))
+        arguments = self.arguments(rest)
         headers = None
         if self.session.transport.kind == "http" and self.session.spec.has(Feature.METHOD_HEADERS):
             headers = param_headers(state.tool_schemas.get(name, {}), arguments) or None

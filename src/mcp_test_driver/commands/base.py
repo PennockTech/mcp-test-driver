@@ -69,6 +69,7 @@ class Arg(StrEnum):
     LEVEL = "level"
     APP = "app"
     SKILL = "skill"
+    EVENT = "event"
     FREE = "free"
 
 
@@ -567,6 +568,9 @@ def _usage_line(cls: type[Command], desc: str, width: int) -> list[str]:
     left = synopsis(cls)
     if not desc:
         return [left]
+    if len(left) > width:  # wrap the form itself, under the command's words
+        lines = textwrap.wrap(left, width, subsequent_indent=" " * 8, break_long_words=False, break_on_hyphens=False)
+        return lines + [" " * _DESC_COL + line for line in textwrap.wrap(desc, max(width - _DESC_COL, 20))]
     rest = max(width - _DESC_COL, 20)
     short = len(left) < _DESC_COL - 1
     first_width = rest if short else width - len(left) - 3

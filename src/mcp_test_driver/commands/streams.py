@@ -17,7 +17,9 @@ if TYPE_CHECKING:
     from ..repl import Repl
 
 _DEFAULT_LISTEN_SECS = 30.0
-_FILTER_WORDS = {"tools": "toolsListChanged", "prompts": "promptsListChanged", "resources": "resourcesListChanged"}
+_FILTER_WORDS = {"tools": "toolsListChanged", "prompts": "promptsListChanged", "resources": "resourcesListChanged",
+                 "events": "eventsListChanged"}
+_DEFAULT_WORDS = ("tools", "prompts", "resources")  # eventsListChanged is the Events extension's
 
 
 class Discover(Command, name="/discover", group="server",
@@ -40,14 +42,14 @@ def _parse_listen(words: Sequence[str]) -> tuple[float, dict[str, Any]]:
     if uris:
         flt["resourceSubscriptions"] = uris
     if not flt:
-        flt = {v: True for v in _FILTER_WORDS.values()}
+        flt = {_FILTER_WORDS[w]: True for w in _DEFAULT_WORDS}
     return secs, flt
 
 
 class Listen(Command, name="/listen", group="server", also="notification wait",
              summary="Listen for unsolicited server messages for a while (Ctrl-C stops)"):
     params = (Param("filter", rest=True, optional=True, choices=tuple(_FILTER_WORDS),
-                    shown="[secs] [tools] [prompts] [resources] [uri ...]"),)
+                    shown="[secs] [tools] [prompts] [resources] [events] [uri ...]"),)
     notes = ("2026-07-28: opens subscriptions/listen with the given filter (default: all\n"
              "list changes; URIs subscribe to resource updates).\n"
              "Earlier revisions over HTTP: opens the GET listening stream.\n"

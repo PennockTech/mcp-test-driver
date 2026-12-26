@@ -33,7 +33,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 import urllib3
 import urllib3.exceptions
@@ -41,7 +41,7 @@ import urllib3.util
 
 from ..color import bold_err, eprint, red
 from ..lineinput import leave_job_signals_to_main
-from ..messages import Payload, expand
+from ..messages import JsonObject, Payload, expand
 from ..net import HttpClient, NetConfig, ProxyConfigError, bare_url, describe_error, redact_url
 from ..sanitize import sanitize
 from .base import (
@@ -86,22 +86,33 @@ def encode_header_value(value: str) -> str:
 
 
 def _iter_lines(resp: Any) -> Iterator[bytes]:
-    """Lines from a streaming response as soon as each arrives.
+    """Lines from a streaming response as soon as each arrives; a line without end is refused.
 
     urllib3's own line iterator reads 64 KiB at a time and blocks until it
     has them, which stalls a live SSE stream; read1() returns what is there.
     """
-    buf = b""
-    while True:
-        chunk = resp.read1(65536)
-        if not chunk:
-            break
-        buf += chunk
-        while (i := buf.find(b"\n")) >= 0:
-            yield buf[: i + 1]
-            buf = buf[i + 1 :]
-    if buf:
-        yield buf
+    parts: list[bytes] = []  # of the line not yet ended
+    size = 0
+    while chunk := resp.read1(65536):
+        *ended, rest = chunk.split(b"\n")
+        for line in ended:
+            yield b"".join((*parts, line, b"\n"))
+            parts, size = [], 0
+        parts.append(rest)
+        size += len(rest)
+        if size > MAX_RESPONSE_BYTES:
+            raise SseLimitExceeded(f"SSE line exceeds {MAX_RESPONSE_BYTES} octets")
+    if size:
+        yield b"".join(parts)
+
+
+class OpenEnded(Protocol):
+    """What a stream needs of the open-ended request it carries: see protocol.OpenRequest."""
+
+    def intake(self, msg: JsonObject, octets: int) -> bool: ...
+
+    @property
+    def hang_up(self) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -123,7 +134,8 @@ class Stream:
     abandoned: bool = False
     resumes: int = 0
     events: int = 0
-    open_ended: bool = False
+    # The open-ended request it answers, if that is what it is for.
+    request: OpenEnded | None = None
     done: threading.Event = field(default_factory=threading.Event)
 
 
@@ -157,9 +169,9 @@ class HttpTransport:
         # A request stream that ended unanswered, cannot be resumed, and is
         # reported once no open stream still owes a response (_owed).
         self._unanswered: str | None = None
-        # IDs of open-ended requests.  The session adds one before sending it, and is told
+        # Open-ended requests, by ID.  The session adds one before sending it, and is told
         # through on_open_end(id, why), on the main thread, if its stream ends without a response.
-        self.open_ended: set[Any] = set()
+        self.open_ended: dict[Any, OpenEnded] = {}
         self.on_open_end: Callable[[Any, str], None] | None = None
         self.batches_received = 0
         self.resumptions = 0
@@ -416,16 +428,17 @@ class HttpTransport:
 
     def _start_stream(self, resp: Any, origin: str, request_id: Any, *, parser: SseParser | None = None,
                       resumes: int = 0) -> Stream:
-        open_ended = self._is_open_ended(request_id)
-        s = Stream(resp, parser or SseParser(MAX_RESPONSE_BYTES, per_event=open_ended), origin, request_id,
-                   resumes=resumes, open_ended=open_ended)
+        request = self.open_ended.get(request_id) if self._is_open_ended(request_id) else None
+        s = Stream(resp, parser or SseParser(MAX_RESPONSE_BYTES, per_event=request is not None), origin, request_id,
+                   resumes=resumes, request=request)
         self._streams.add(s)
         threading.Thread(target=self._read_stream, args=(s,), daemon=True).start()
         return s
 
     def _read_stream(self, s: Stream) -> None:
-        """Reader thread: parse events, queue them; never prints."""
+        """Reader thread: parse events, queue them or give them to the request; never prints."""
         leave_job_signals_to_main()
+        hung_up = False
         try:
             for ev in iter_events(_iter_lines(s.resp), s.parser):
                 if s.abandoned:
@@ -442,7 +455,11 @@ class HttpTransport:
                 if s.request_id is not None and isinstance(obj, dict) and obj.get("id") == s.request_id \
                         and "method" not in obj:
                     s.answered = True
-                self._q.put(("msg", s, obj))
+                if s.request is None or not isinstance(obj, dict) or not s.request.intake(obj, len(ev.data.encode())):
+                    self._q.put(("msg", s, obj))
+                elif s.request.hang_up:
+                    hung_up = True
+                    return
         except SseLimitExceeded as e:
             if not s.abandoned:
                 self._q.put(("error", s, TransportError(str(e))))
@@ -456,7 +473,7 @@ class HttpTransport:
             if not s.abandoned:
                 self._q.put(("broken", s, e))
         finally:
-            if s.abandoned:
+            if s.abandoned or hung_up:
                 try:
                     s.resp.close()  # hang up, which tells the server; the pool would keep the connection open
                 except Exception:
@@ -485,7 +502,7 @@ class HttpTransport:
             if self._can_resume(s):
                 self._resume(s)
                 return
-            if s.open_ended:
+            if s.request is not None:
                 self._over(s.request_id, f"its stream broke: {error}" if error else "the server closed its stream")
                 return
             if error is not None:
@@ -499,7 +516,7 @@ class HttpTransport:
         it, never on the GET stream; so once no open stream owes one, a
         dead request stream's answer can never arrive, and waiting out the
         timeout would only delay saying so."""
-        return any(s.request_id is not None and not s.answered and not s.open_ended for s in self._streams)
+        return any(s.request_id is not None and not s.answered and s.request is None for s in self._streams)
 
     def _take_unanswered(self) -> NoPendingMessages | None:
         if self._unanswered is None or self._owed():
@@ -543,7 +560,7 @@ class HttpTransport:
             eprint(red(sanitize(item)))
         elif kind == "error":
             self._streams.discard(s)
-            if s.open_ended:
+            if s.request is not None:
                 self._over(s.request_id, str(item))
                 return
             raise item
@@ -560,7 +577,7 @@ class HttpTransport:
 
     def _over(self, request_id: Any, why: str) -> None:
         """An open-ended request has ended without a response."""
-        self.open_ended.discard(request_id)
+        self.open_ended.pop(request_id, None)
         # Told in turn, once the messages that came before it have been handled.
         self._inbox.append(_OpenEnd(request_id, why))
 
@@ -610,14 +627,14 @@ class HttpTransport:
     def abandon_streams(self) -> None:
         """Drop open POST response streams (after Ctrl-C or a timeout), but not open-ended ones."""
         for s in list(self._streams):
-            if s is not self._get_stream and not s.open_ended:
+            if s is not self._get_stream and s.request is None:
                 self._abandon(s)
 
     def abandon_request(self, request_id: Any) -> None:
         """Drop one open-ended request's stream; from 2026-07-28 that is how it is cancelled."""
-        self.open_ended.discard(request_id)
+        self.open_ended.pop(request_id, None)
         for s in list(self._streams):
-            if s.open_ended and s.request_id == request_id:
+            if s.request is not None and s.request_id == request_id:
                 self._abandon(s)
 
     def _abandon(self, s: Stream) -> None:

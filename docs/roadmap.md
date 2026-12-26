@@ -11,6 +11,10 @@ feature.  This file lists what is not done.  It is the only such list.
   jwt-bearer.  Discovery shows what an authorization server offers.
   The key-based ones need a crypto dependency
   ([decision 0007](decisions/0007-runtime-dependencies.md)).
+- **Events:** `/event` only prints.  Writing events to files, handing
+  them to a plugin, and conformance checks on them are designed but not
+  built.  Webhook delivery waits on whether a tunnel to receive it is
+  worth supporting.
 - **Skills:** `resources/directory/read` has no command; use `/send`.
 - **Sampling:** the `sampling.tools` and `sampling.context` capabilities
   are not declared.  A `!json` reply can still carry `tool_use`.
