@@ -86,6 +86,18 @@ class TestSanitize:
     def test_strips_nul_and_controls(self) -> None:
         assert sanitize("a\x00b\x07c\x7fd\x9be") == "abcde"
 
+    @pytest.mark.parametrize("c1", [chr(c) for c in range(0x80, 0xA0)], ids=lambda c: f"U+{ord(c):04X}")
+    def test_strips_every_c1_control(self, c1: str) -> None:
+        assert sanitize(f"a{c1}b") == "ab"
+        assert safe_json({"k": f"a{c1}b"}, indent=None) == '{"k": "ab"}'
+
+    def test_strips_8bit_osc_introducer_and_terminator(self) -> None:
+        # What is left is inert text: nothing opens or closes a sequence.
+        assert sanitize("\x9d0;evil\x9cok") == "0;evilok"
+
+    def test_preserves_latin1_letters_and_no_break_space(self) -> None:
+        assert sanitize("\xa0\xa1é\xff") == "\xa0\xa1é\xff"
+
     def test_preserves_newlines_and_tabs(self) -> None:
         assert sanitize("a\nb\tc\r") == "a\nb\tc\r"
 
