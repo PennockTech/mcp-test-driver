@@ -82,9 +82,17 @@ Run it from the repository root so `tests.fakes` imports.
 
 ## Interactive behaviour
 
-Tab-completion, F1 help and prompts need a terminal, and `-c` does not
-exercise them.  Cover those with tests (`tests/test_completion.py`,
+Tab-completion, F1 help, prompts and pagers after `|!` need a terminal,
+and `-c` does not exercise them.  Cover those with tests (`tests/test_completion.py`,
 `tests/test_interactive.py`), or say plainly that they were not run.
+
+## Help and values
+
+`-c '/help <topic>'`, `-c '/help topics'` and `-c '/help <word>'` show
+what a change to the help looks like; `-c '/help cli'` lists the
+command-line options.  `-c '/result blocks $1'` lists a result's
+content blocks with the path to each, and `:text` prints a string as
+its text rather than as JSON (`-c '$1.message:text'`).
 
 ## Then
 
