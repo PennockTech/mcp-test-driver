@@ -48,7 +48,9 @@ Results are numbered too, so a value can be checked without saving it:
 `-c 'echo text=hi' -c '$1.text' -c '$1:keys'`.  Use the number (`$1`),
 not `$` or `$-1`, for the same reason as above.  `-c 'echo again=${1.text}'`
 sends a value from one result in a later call (decision 0026); keep the
-single quotes, or the shell expands it first.
+single quotes, or the shell expands it first.  `$0` is the server's
+handshake response, there before any call: `-c '$0.capabilities'` or
+`-c '$0.instructions:text'` checks what it said it offers.
 
 A tool with a `tool_scripts` entry can send notifications, server
 requests, MRTR results, task handles, stderr, or exit mid-call.
